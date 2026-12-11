@@ -1,0 +1,11 @@
+DUNGEON BREAK - audio credits (full list: ASSET_CREDITS.md / ASSET_MANIFEST.md in the source project)
+
+CC0 1.0 (public domain): Kenney (Interface Sounds, RPG sounds, Music Jingles); JaggedStone (Loopable Dungeon Ambience);
+Paul Wortmann (Dark Cavern Ambient); Ruhinre (Whispers in the Fog); TinyWorlds (cut & peel a pumpkin, boiling water loops);
+AntumDeluge (Fire Crackling); BMacZero (Bubble Sound Effects); rubberduck (100 CC0 SFX, 100 CC0 metal and wood SFX,
+75 CC0 breaking/falling/hit sfx). All from OpenGameArt.org.
+
+CC-BY 3.0: cooking/chops_fast.m4a is a 2.6 s excerpt of "fast chops on cutting board" from "Kitchen Ambience, SFX"
+by DavidW, https://opengameart.org/content/kitchen-ambience-sfx (https://creativecommons.org/licenses/by/3.0/).
+
+Files were converted to AAC (.m4a); one clip was trimmed.

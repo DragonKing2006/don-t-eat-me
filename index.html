@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="DUNGEON BREAK - One Potato. One Chance. One Escape. A 3D browser game by Team Potato for the ONLY ONE game jam." />
+  <title>DUNGEON BREAK - One Potato. One Chance.</title>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="vignette"></div>
+
+  <div id="ui">
+    <!-- Loading -->
+    <section id="s-loading" class="screen center">
+      <p class="presents">TEAM POTATO</p>
+      <div class="loadbar"><i id="load-fill"></i></div>
+      <p class="small" id="load-text">Digging the dungeon...</p>
+    </section>
+
+    <!-- Press start (unlocks audio, focuses the itch.io iframe) -->
+    <section id="s-splash" class="screen center">
+      <p class="presents">TEAM POTATO PRESENTS</p>
+      <h1 class="title">DUNGEON<span>BREAK</span></h1>
+      <p class="tagline">ONE POTATO. ONE CHANCE. ONE ESCAPE.</p>
+      <button class="nav start-btn" data-act="start">PRESS ANY KEY TO BEGIN</button>
+      <p class="small dim">Best with headphones</p>
+    </section>
+
+    <!-- Main menu -->
+    <section id="s-menu" class="screen menu">
+      <div class="menu-col">
+        <p class="presents">TEAM POTATO PRESENTS</p>
+        <h1 class="title">DUNGEON<span>BREAK</span></h1>
+        <p class="tagline">ONE POTATO. ONE CHANCE. ONE ESCAPE.</p>
+        <nav>
+          <button class="nav" data-act="single"><i class="ic" data-ic="singleplayer"></i>CLASSIC ESCAPE</button>
+          <button class="nav" data-act="online"><i class="ic" data-ic="multiplayer"></i>POTATO HUNT <small>ONLINE</small></button>
+          <button class="nav" data-act="horror"><i class="ic" data-ic="warning"></i>THE LAST POTATO <small>HORROR</small></button>
+          <button class="nav" data-act="howto"><i class="ic" data-ic="question"></i>HOW TO PLAY</button>
+          <button class="nav" data-act="settings"><i class="ic" data-ic="gear"></i>SETTINGS</button>
+          <button class="nav" data-act="credits"><i class="ic" data-ic="star"></i>CREDITS</button>
+        </nav>
+        <p class="small dim" id="menu-best"></p>
+      </div>
+    </section>
+
+    <!-- Multiplayer mode select -->
+    <section id="s-multi" class="screen center">
+      <div class="panel wide">
+        <h2>CATCH THE POTATO</h2>
+        <p class="lead">One potato. One chef. One switch. One exit. One dash. One trap. One winner.</p>
+        <nav class="stack">
+          <button class="nav" data-act="local">LOCAL 2 PLAYERS <small>Same keyboard</small></button>
+          <button class="nav" data-act="ai">PLAY AGAINST AI <small>You are the potato, the computer is the chef</small></button>
+          <button class="nav back" data-act="back">BACK</button>
+        </nav>
+      </div>
+    </section>
+
+    <!-- Potato Hunt: online -->
+    <section id="s-online" class="screen center">
+      <div class="panel wide hunt">
+        <p class="presents">ONLINE · 2 TO 6 PLAYERS · 3 ROUNDS</p>
+        <h2>POTATO HUNT</h2>
+        <p class="lead">One chef. Up to five potatoes. ONE Mini Potato key, ONE exit gate, ONE winner each round. Only the potato carrying the key can escape.</p>
+        <p class="netline"><i class="dot" id="net-dot"></i> <span id="net-text">NOT CONNECTED</span></p>
+        <nav class="stack">
+          <button class="nav" data-act="create">CREATE ROOM <small>You become the host and get a code to share</small></button>
+          <div class="joinrow"><input class="nav" id="join-code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code" /><button class="nav" data-act="join">JOIN ROOM</button></div>
+          <button class="nav" data-act="local">LOCAL PRACTICE <small>Two players on one keyboard. Not online.</small></button>
+          <button class="nav" data-act="ai">PRACTICE VS COMPUTER CHEF <small>Offline. The chef is an AI, not a player.</small></button>
+          <button class="nav back" data-act="back">BACK</button>
+        </nav>
+        <p class="small dim" id="net-url"></p>
+      </div>
+    </section>
+
+    <section id="s-lobby" class="screen center">
+      <div class="panel wide hunt">
+        <p class="presents">POTATO HUNT · ROOM CODE</p>
+        <h2 class="code" id="lobby-code">----</h2>
+        <p class="lead">Share the code with friends. <b id="lobby-count">PLAYERS: 1/6</b></p>
+        <ul class="players" id="lobby-list"></ul>
+        <p class="small" id="lobby-hint"></p>
+        <nav class="row">
+          <button class="nav" data-act="ready" id="btn-ready">I'M READY</button>
+          <button class="nav" data-act="startmatch" id="btn-start">START MATCH</button>
+          <button class="nav back" data-act="leaveroom">LEAVE ROOM</button>
+        </nav>
+        <p class="netline small"><i class="dot" id="net-dot2"></i> <span id="net-text2"></span></p>
+      </div>
+    </section>
+
+    <!-- The Last Potato: intro -->
+    <section id="s-horror" class="screen center">
+      <div class="panel wide horror">
+        <p class="presents">SINGLE PLAYER · HORROR</p>
+        <h2 class="htitle">THE LAST POTATO</h2>
+        <p class="tagline">DON'T BECOME DINNER.</p>
+        <p class="lead">Six dark chambers. One life. The chef hunts by sight and by sound, and he does not give up easily.</p>
+        <ul class="hrules">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>SHIFT</kbd> sneak (slow, quiet)</li>
+          <li><kbd>E</kbd> examine &nbsp; <kbd>ENTER</kbd> use / choose (irreversible choices ask first)</li>
+          <li><kbd>Q</kbd> throw your ONE plate &nbsp; <kbd>F</kbd> your ONE candle &nbsp; <kbd>C</kbd> your ONE disguise</li>
+          <li>Remember the glowing mark in every chamber. The last door asks for some of them.</li>
+        </ul>
+        <nav class="row">
+          <button class="nav" data-act="horrorgo">ENTER THE DARK</button>
+          <button class="nav back" data-act="back">BACK</button>
+        </nav>
+        <p class="small dim">Moderate scares, no gore. Best with headphones.</p>
+      </div>
+    </section>
+
+    <!-- How to play -->
+    <section id="s-howto" class="screen center">
+      <div class="panel wide scrolly">
+        <h2>HOW TO PLAY</h2>
+        <div class="cols three">
+          <div>
+            <h3>CLASSIC ESCAPE <small>1 player</small></h3>
+            <p>Six rooms. One shared 4:00 countdown. One life.</p>
+            <ul>
+              <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp; <kbd>E</kbd> examine (free)</li>
+              <li><kbd>ENTER</kbd> choose, <kbd>ENTER</kbd> again to confirm</li>
+              <li><kbd>ESC</kbd> pause &nbsp; <kbd>R</kbd> restart</li>
+            </ul>
+            <p class="rule">Every room allows exactly <b>ONE irreversible action</b>. Read the riddle, find the clue, then commit.</p>
+          </div>
+          <div>
+            <h3>POTATO HUNT <small>online, 2-6</small></h3>
+            <p>One random <b>chef</b>, everyone else a <b>potato</b>. Three rounds, three maps.</p>
+            <ul>
+              <li><kbd>WASD</kbd>/<kbd>ARROWS</kbd> move &nbsp; <kbd>SPACE</kbd> ONE dash (potato) or ONE trap (chef)</li>
+            </ul>
+            <p class="rule">Exactly <b>ONE Mini Potato</b> key hides on each map. Touch it to carry it; only its carrier can open the <b>one exit gate</b>. Caught carriers drop it. One escape = one round winner. If time runs out or every potato is caught, the chef wins. Most round wins takes the match; a tie goes to whoever won the most recent round. Hide under tables, in hay and through crawlspaces.</p>
+          </div>
+          <div>
+            <h3>THE LAST POTATO <small>horror, 1 player</small></h3>
+            <p>Six dark chambers, one life, a chef who hunts by <b>sight and sound</b>.</p>
+            <ul>
+              <li><kbd>SHIFT</kbd> sneak &nbsp; <kbd>E</kbd> examine &nbsp; <kbd>ENTER</kbd> use</li>
+              <li><kbd>Q</kbd> ONE plate &nbsp; <kbd>F</kbd> ONE candle &nbsp; <kbd>C</kbd> ONE disguise</li>
+            </ul>
+            <p class="rule">Plates and pans on the floor are loud. Light makes you visible from further away. Remember each chamber's glowing mark: the last door asks for some of them, once.</p>
+          </div>
+        </div>
+        <nav class="row"><button class="nav back" data-act="back">BACK</button></nav>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section id="s-settings" class="screen center">
+      <div class="panel">
+        <h2>SETTINGS</h2>
+        <div class="setting"><label>MASTER</label><input class="nav" type="range" min="0" max="1" step="0.05" data-set="master" /></div>
+        <div class="setting"><label>MUSIC</label><input class="nav" type="range" min="0" max="1" step="0.05" data-set="music" /></div>
+        <div class="setting"><label>SOUND EFFECTS</label><input class="nav" type="range" min="0" max="1" step="0.05" data-set="sfx" /></div>
+        <div class="setting"><label>AMBIENCE</label><input class="nav" type="range" min="0" max="1" step="0.05" data-set="ambience" /></div>
+        <div class="setting"><label>GRAPHICS</label><button class="nav toggle" data-act="quality" id="set-quality">HIGH</button></div>
+        <div class="setting"><label>CAMERA SHAKE</label><button class="nav toggle" data-act="shake" id="set-shake">ON</button></div>
+        <div class="setting"><label>FULLSCREEN</label><button class="nav toggle" data-act="fullscreen">TOGGLE</button></div>
+        <p class="small dim">Graphics changes apply to the next run.</p>
+        <nav class="row"><button class="nav back" data-act="back">BACK</button></nav>
+      </div>
+    </section>
+
+    <!-- Credits -->
+    <section id="s-credits" class="screen center">
+      <div class="panel wide scrolly">
+        <h2>CREDITS</h2>
+        <p class="lead">DUNGEON BREAK was made by <b>TEAM POTATO</b> for the <b>ONLY ONE</b> game jam.</p>
+        <h3>THE DEVELOPERS</h3>
+        <ul class="team">
+          <li>Yousef Odeh</li>
+          <li>Yara Abbadi</li>
+          <li>Shahed Alkaddoumi</li>
+          <li>Salma Deiranieh</li>
+        </ul>
+        <h3>ASSETS FROM ONLINE STORES</h3>
+        <div class="cols credits-list">
+          <div>
+            <h4>GitHub · KayKit by Kay Lousberg (CC0)</h4>
+            <ul>
+              <li>KayKit Dungeon Remastered 1.0</li>
+              <li>KayKit Restaurant Bits 1.0</li>
+              <li>KayKit Halloween Bits 1.0</li>
+              <li>KayKit Furniture Bits 1.0</li>
+            </ul>
+            <h4>Poly Molly (polymolly.dev)</h4>
+            <ul><li>"Prison cook" rigged character and animations (Poly Molly Free License)</li></ul>
+            <h4>Pixor library (pixor.art)</h4>
+            <ul><li>Potato 3D model (CC0)</li></ul>
+            <h4>Google Fonts (SIL Open Font License)</h4>
+            <ul><li>Cinzel (The Cinzel Project Authors)</li><li>MedievalSharp (wmk69)</li></ul>
+            <h4>npm (MIT)</h4>
+            <ul><li>three.js · ws (online server)</li></ul>
+          </div>
+          <div>
+            <h4>OpenGameArt.org · Kenney (CC0)</h4>
+            <ul>
+              <li>Fantasy UI Borders</li>
+              <li>Game Icons</li>
+              <li>Particle Pack (80+ sprites)</li>
+              <li>Interface Sounds</li>
+              <li>50 RPG Sound Effects</li>
+              <li>85 Short Music Jingles</li>
+            </ul>
+            <h4>OpenGameArt.org · other creators (CC0)</h4>
+            <ul>
+              <li>Loopable Dungeon Ambience · JaggedStone</li>
+              <li>Whispers in the Fog · Ruhinre</li>
+              <li>Dark Cavern Ambient · Paul Wortmann</li>
+              <li>Cut &amp; Peel a Pumpkin, Boiling Water Loops · TinyWorlds</li>
+              <li>Fire Crackling · AntumDeluge</li>
+              <li>Bubble Sound Effects · BMacZero</li>
+              <li>100 CC0 SFX, 100 CC0 Metal and Wood SFX, 75 CC0 Breaking/Falling/Hit SFX · rubberduck</li>
+            </ul>
+            <h4>OpenGameArt.org (CC-BY 3.0)</h4>
+            <ul><li>Kitchen Ambience, SFX · DavidW</li></ul>
+          </div>
+        </div>
+        <h3>MADE BY TEAM POTATO</h3>
+        <p>The potato's face, limbs and five characters, the Mini Potato, the puzzle machines, all maps and chambers, the chef AI and online server, and the synthesized sounds (squeaks, chef voice and breathing, whispers, steam, magic, the adaptive score).</p>
+        <h3>SPECIAL THANKS</h3>
+        <p>To every potato that did not make it out.</p>
+        <nav class="row"><button class="nav back" data-act="back">BACK</button></nav>
+      </div>
+    </section>
+
+    <!-- Pause -->
+    <section id="s-pause" class="screen center dimbg">
+      <div class="panel">
+        <h2>PAUSED</h2>
+        <nav class="stack">
+          <button class="nav" data-act="resume">RESUME</button>
+          <button class="nav" data-act="restart" id="pause-restart">RESTART <small>R</small></button>
+          <button class="nav" data-act="settings">SETTINGS</button>
+          <button class="nav" data-act="menu">MAIN MENU</button>
+        </nav>
+      </div>
+    </section>
+
+    <!-- Results -->
+    <section id="s-result" class="screen center dimbg">
+      <div class="panel result">
+        <p class="presents"><i class="ic sm" data-ic="trophy" id="res-ic"></i> <span id="res-kicker">VICTORY</span></p>
+        <h2 id="res-head"></h2>
+        <p class="lead" id="res-sub"></p>
+        <table id="res-stats"></table>
+        <p class="record" id="res-record">NEW BEST TIME!</p>
+        <nav class="row" id="res-btns"></nav>
+      </div>
+    </section>
+
+    <!-- Opening dialogue -->
+    <div id="opening"><p id="opening-line"></p><span class="small dim">ENTER to skip</span></div>
+
+    <!-- Single player HUD -->
+    <div id="hud-escape" class="hud">
+      <div class="hud-tl hpanel">
+        <div class="label">TIME REMAINING</div>
+        <div class="big" id="h-time">04:00</div>
+        <div class="label">ROOM <b id="h-room">1 / 6</b></div>
+        <div class="pips" id="h-pips"></div>
+      </div>
+      <div class="hud-tr hpanel">
+        <div class="hrow">
+          <svg class="ico" viewBox="0 0 40 40" id="h-state-ico"><ellipse cx="20" cy="21" rx="13" ry="15" /><circle cx="15" cy="17" r="3" fill="#fff" /><circle cx="25" cy="17" r="3" fill="#fff" /><circle cx="15" cy="17.5" r="1.5" fill="#111" /><circle cx="25" cy="17.5" r="1.5" fill="#111" /><path d="M15 26 q5 4 10 0" stroke="#111" stroke-width="1.6" fill="none" /></svg>
+          <div><div class="label">POTATO STATE</div><b id="h-state">RAW</b></div>
+        </div>
+        <div class="hrow" id="h-action-row">
+          <svg class="ico gem" viewBox="0 0 40 40"><path d="M20 4 L34 16 L20 36 L6 16 Z" /><path d="M6 16 H34 M20 4 L14 16 L20 36 L26 16 Z" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="1.2" /></svg>
+          <div><div class="label">ACTION AVAILABLE</div><b id="h-action">1 / 1</b></div>
+        </div>
+      </div>
+      <div class="hud-bl hpanel"><div class="label"><i class="ic sm" data-ic="target"></i> OBJECTIVE</div><p id="h-obj"></p></div>
+      <div id="gauge">
+        <svg viewBox="0 0 200 200">
+          <circle cx="100" cy="100" r="78" class="g-track" />
+          <path id="g-zone" class="g-zone" />
+          <path id="g-fill" class="g-fill" />
+          <g id="g-needle"><line x1="100" y1="100" x2="100" y2="30" /><circle cx="100" cy="100" r="9" /></g>
+          <text x="100" y="150" text-anchor="middle" id="g-label">HEAT</text>
+        </svg>
+        <p>ENTER: STOP THE HEAT</p>
+      </div>
+    </div>
+
+    <!-- Shared prompts (classic + horror) -->
+    <div id="hud-shared">
+      <div id="riddle">
+        <small id="r-room">ROOM 1 OF 6</small>
+        <h3 id="r-title"></h3>
+        <em id="r-place"></em>
+        <p id="r-text"></p>
+      </div>
+      <div id="prompt"></div>
+      <div id="examine" class="hpanel">
+        <img id="ex-ico" alt="" />
+        <div><h4 id="ex-title"></h4><p id="ex-text"></p><small id="ex-hint"></small></div>
+      </div>
+    </div>
+
+    <!-- Multiplayer HUD -->
+    <div id="hud-catch" class="hud">
+      <div class="mp-side left hpanel">
+        <svg class="ico" viewBox="0 0 40 40"><ellipse cx="20" cy="21" rx="13" ry="15" fill="#a97842" /><circle cx="15" cy="17" r="3" fill="#fff" /><circle cx="25" cy="17" r="3" fill="#fff" /><circle cx="15" cy="17.5" r="1.5" fill="#111" /><circle cx="25" cy="17.5" r="1.5" fill="#111" /></svg>
+        <div><div class="label" id="mp-pname">PLAYER 1</div><b>POTATO</b><div class="ability" id="mp-dash">DASH AVAILABLE: 1/1</div><div class="keys">WASD · E SWITCH · SPACE DASH</div></div>
+      </div>
+      <div class="mp-mid hpanel">
+        <div class="label" id="mp-round">ROUND 1</div>
+        <div class="big" id="mp-time">60</div>
+        <div class="exit" id="mp-exit-row"><i class="ic sm" data-ic="locked" id="mp-exit-ic"></i> <span id="mp-exit">EXIT: LOCKED</span></div>
+        <div class="score" id="mp-score">0 - 0</div>
+      </div>
+      <div class="mp-side right hpanel">
+        <div><div class="label" id="mp-cname">PLAYER 2</div><b>CHEF</b><div class="ability" id="mp-trap">TRAP AVAILABLE: 1/1</div><div class="keys" id="mp-ckeys">ARROWS · RIGHT SHIFT TRAP</div></div>
+        <svg class="ico" viewBox="0 0 40 40"><rect x="11" y="4" width="18" height="12" rx="6" fill="#fff" /><circle cx="20" cy="24" r="10" fill="#e7ae86" /><path d="M12 28 q8 -5 16 0" stroke="#3a2416" stroke-width="3" fill="none" /></svg>
+      </div>
+    </div>
+
+    <!-- Potato Hunt HUD -->
+    <div id="hud-online" class="hud">
+      <div class="hud-tl hpanel"><div class="label" id="ol-round">ROUND 1 / 3</div><div class="big" id="ol-time">03:00</div><div class="label" id="ol-map"></div></div>
+      <div class="hud-tr hpanel ol-role">
+        <svg class="ico" viewBox="0 0 40 40" id="ol-portrait"></svg>
+        <div><div class="label" id="ol-tag">P1 · YOU</div><b id="ol-rolename">RAW POTATO</b><div class="ability" id="ol-ability">DASH AVAILABLE: 1/1</div><div class="keys" id="ol-keys">WASD / ARROWS MOVE · SPACE ONE DASH</div></div>
+      </div>
+      <div class="ol-mid hpanel"><div class="exit" id="ol-exit">EXIT GATE: SEALED</div><div class="label" id="ol-alive">POTATOES LEFT: 0 / 0</div><div class="scores" id="ol-scores"></div></div>
+      <div class="hud-bl hpanel ol-key"><div class="label">THE ONE KEY</div><b id="ol-key">MINI POTATO: NOT FOUND</b><span id="ol-compass" class="compass" aria-hidden="true">▲</span><span id="ol-hidden" class="hiddenbadge">HIDDEN</span></div>
+      <div class="ol-net hpanel"><i class="dot" id="ol-dot"></i> <span id="ol-net">ONLINE</span></div>
+      <div id="ol-spec"></div>
+    </div>
+
+    <!-- The Last Potato HUD -->
+    <div id="hud-horror" class="hud">
+      <div class="hud-tl hpanel"><div class="label" id="hr-room">CHAMBER 1 / 6</div><b id="hr-title"></b><div class="label life">ONE LIFE · NO SECOND CHANCES</div></div>
+      <div class="hr-eye hpanel" id="hr-eye"><svg viewBox="0 0 40 24" class="eye"><path d="M2 12 Q20 -4 38 12 Q20 28 2 12 Z" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="20" cy="12" r="5" fill="currentColor"/></svg> <b id="hr-aware">UNSEEN</b></div>
+      <div class="hud-tr hpanel hr-items">
+        <div class="item" id="hr-plate"></div>
+        <div class="item" id="hr-candle"><span>CANDLE (F)</span><i class="meter"><i id="hr-candle-fill"></i></i></div>
+        <div class="item" id="hr-camo"></div>
+        <div class="keys">WASD MOVE · SHIFT SNEAK · E EXAMINE · ENTER USE</div>
+      </div>
+      <div class="hud-bl hpanel"><div class="label"><i class="ic sm" data-ic="target"></i> OBJECTIVE</div><p id="h-obj2"></p></div>
+      <div class="hr-marks hpanel"><div class="label">MARKS REMEMBERED</div><div id="hr-marks"></div></div>
+    </div>
+
+    <div id="codepanel" class="modal">
+      <div class="panel">
+        <p class="presents">THE LAST DOOR · ONE ATTEMPT</p>
+        <h3>SPEAK THE THREE MARKS</h3>
+        <div class="slots" id="code-slots"></div>
+        <div class="opts" id="code-opts"></div>
+        <p class="small dim">Keys 1-8 or click a mark · BACKSPACE erases · ENTER speaks the code · ESC steps away</p>
+        <nav class="row"><button data-code="erase">ERASE</button><button data-code="ok" class="primary">SPEAK THE CODE</button><button data-code="cancel">STEP AWAY</button></nav>
+      </div>
+    </div>
+
+    <!-- Confirmation for irreversible choices -->
+    <div id="confirm" class="modal">
+      <div class="panel">
+        <p class="presents"><i class="ic sm" data-ic="warning"></i> ONE ACTION ONLY</p>
+        <h3 id="c-q"></h3>
+        <p class="warn">This uses your only action in this room. It cannot be undone.</p>
+        <nav class="row">
+          <button data-c="yes" class="primary">ENTER &nbsp;CONFIRM</button>
+          <button data-c="no">ESC &nbsp;CANCEL</button>
+        </nav>
+      </div>
+    </div>
+
+    <div id="toasts"></div>
+    <div id="banner"></div>
+    <div id="fade"></div>
+  </div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

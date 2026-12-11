@@ -1,0 +1,19 @@
+# Render.com blueprint for the Potato Hunt multiplayer server (free plan).
+# New + > Blueprint > pick this repository. The browser game itself goes to itch.io, not here.
+services:
+  - type: web
+    name: dungeon-break-server
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.ts
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: ALLOWED_ORIGINS
+        value: "*.itch.zone,*.itch.io,http://localhost:5199,http://localhost:4173"
+      - key: ROUND_SECONDS
+        value: "180"
+      - key: RECONNECT_GRACE
+        value: "20"

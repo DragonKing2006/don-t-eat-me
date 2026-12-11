@@ -1,0 +1,26 @@
+{
+  "name": "dungeon-break",
+  "private": true,
+  "version": "1.0.0",
+  "description": "DUNGEON BREAK - One Potato. One Chance. One Escape. A 3D browser game by Team Potato.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && tsc -p server && vite build",
+    "preview": "vite preview",
+    "server": "node server/index.ts",
+    "check": "node tests/maps.check.ts && node tests/online.check.ts",
+    "zip": "rm -f DungeonBreak-Web.zip && cd dist && zip -qr ../DungeonBreak-Web.zip . -x '.*' '*/.*'"
+  },
+  "dependencies": {
+    "three": "^0.187.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
+  }
+}
