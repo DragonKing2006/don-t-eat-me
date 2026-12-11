@@ -12,7 +12,7 @@ services:
       - key: NODE_VERSION
         value: "24"
       - key: ALLOWED_ORIGINS
-        value: "*.itch.zone,*.itch.io,http://localhost:5199,http://localhost:4173"
+        value: "https://dragonking2006.github.io,*.itch.zone,*.itch.io,http://localhost:5199,http://localhost:4173"
       - key: ROUND_SECONDS
         value: "180"
       - key: RECONNECT_GRACE
