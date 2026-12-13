@@ -25,6 +25,25 @@ const AMB: ('dungeon' | 'kitchen' | 'final')[] = ['dungeon', 'kitchen', 'final',
 const ALL_SYMS: Sym[] = ['sprout', 'flame', 'cleaver', 'mallet', 'peeler', 'wave', 'olive', 'berry', 'scale', 'drop', 'skull', 'rune'];
 const SYM_NAME: Record<Sym, string> = { sprout: 'SPROUT', flame: 'FLAME', cleaver: 'CLEAVER', mallet: 'MALLET', peeler: 'PEELER', wave: 'WAVE', olive: 'OLIVE', berry: 'BERRY', scale: 'SCALE', drop: 'DROP', skull: 'SKULL', rune: 'RUNE' };
 const WALK = 5.2, SNEAK = 2.4, CATCH = 1.0, CANDLE_SEC = 80, CAMO_SEC = 6;
+const SHEET_TEXT = 'Three marks open me. The mark of the FIRST chamber, then the THIRD, then the FIFTH. Speak them once.';
+// Torn paper drawn on a canvas: a cream sheet with dark ink, wrapped to fit.
+function paperTexture(text: string) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 640;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#e9dcb8'; g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = '#8a7a52'; g.lineWidth = 6; g.strokeRect(24, 24, c.width - 48, c.height - 48);
+  g.fillStyle = '#3b2a1a'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = '44px MedievalSharp, Georgia, serif';
+  const lines: string[] = []; let cur = '';
+  for (const word of text.split(' ')) {
+    const t = cur ? cur + ' ' + word : word;
+    if (g.measureText(t).width > c.width - 110) { lines.push(cur); cur = word; } else cur = t;
+  }
+  lines.push(cur);
+  lines.forEach((l, i) => g.fillText(l, c.width / 2, c.height / 2 + (i - (lines.length - 1) / 2) * 60));
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 const shuffle = <T>(a: T[]) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 function tag(text: string, color: string) {
@@ -137,8 +156,11 @@ export class HorrorMode implements GameMode {
     const gs = this.spot('G')[0];
     if (gs && i < 5) {
       const stand = box(0.7, 1.1, 0.5, mat(0x4b4960)); stand.position.set(gs.x, 0.55, gs.z);
-      const plaque = symbolPlaque(this.marks[i], 0.8); plaque.position.set(gs.x, 1.25, gs.z + 0.26);
+      // Single-sided planes vanish when seen from behind or edge-on, so the mark is drawn double-sided.
+      const plaque = symbolPlaque(this.marks[i], 0.9); plaque.position.set(gs.x, 1.25, gs.z + 0.26);
+      (plaque.material as THREE.Material).side = THREE.DoubleSide;
       const halo = mesh(new THREE.CircleGeometry(0.6, 24), glow(0xffd485, 0.18), false); halo.position.set(gs.x, 1.25, gs.z + 0.25);
+      (halo.material as THREE.Material).side = THREE.DoubleSide;
       this.add(stand); this.add(plaque); this.add(halo);
       this.markSpot = { x: gs.x, z: gs.z };
       this.its.push({ id: 'mark', label: 'A GLOWING MARK', x: gs.x, z: gs.z, r: 2, examine: `A ${SYM_NAME[this.marks[i]]} mark burns on the stone. Something tells you to remember it.`, sym: this.marks[i] });
@@ -240,7 +262,10 @@ export class HorrorMode implements GameMode {
         const ped = box(1, 1.1, 0.8, mat(0x4b4960)); ped.position.set(p.x, 0.55, p.z - 0.4); this.add(ped);
         const rune = mesh(new THREE.PlaneGeometry(0.7, 0.4), glow(0xffd485, 0.6), false); rune.rotation.x = -Math.PI / 2.6; rune.position.set(p.x, 1.15, p.z - 0.25); this.add(rune);
         const q = this.spot('q')[0];
-        this.its.push({ id: 'inscription', label: 'THE INSCRIPTION', x: q.x, z: q.z, r: 1.6, examine: 'Carved above the door: "Three marks open me. The mark of the FIRST chamber, then the THIRD, then the FIFTH. Speak them once."' });
+        // The hint is a torn paper on the floor by the door (read it with E).
+        const sheet = mesh(new THREE.PlaneGeometry(0.62, 0.78), new THREE.MeshStandardMaterial({ map: paperTexture(SHEET_TEXT), roughness: 0.9 }), false);
+        sheet.rotation.set(-Math.PI / 2, 0, 0.2); sheet.position.set(q.x, 0.03, q.z); this.add(sheet);
+        this.its.push({ id: 'inscription', label: 'A TORN PAPER', x: q.x, z: q.z, r: 1.6, examine: `Written in a shaky hand: "${SHEET_TEXT}"` });
         this.codeOptions = shuffle([this.marks[0], this.marks[1], this.marks[2], this.marks[3], this.marks[4], ...shuffle(ALL_SYMS.filter((x) => !this.marks.includes(x))).slice(0, 3)]);
         this.its.push({ id: 'panel', label: 'THE DOOR PANEL', x: p.x, z: p.z, r: 1.4, verb: 'Enter the code', examine: 'Three empty slots and eight carved marks. One attempt.', act: () => this.openCode() });
         break;
