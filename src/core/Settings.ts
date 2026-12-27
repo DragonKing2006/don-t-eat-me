@@ -1,15 +1,21 @@
 // SettingsManager + LocalStorageManager in one small file.
 // Storage can throw inside sandboxed iframes (Safari, private mode), so every call is guarded.
+import type { QualityLevel } from '../graphics/QualityManager';
+
 export interface Settings {
   master: number;
   music: number;
   sfx: number;
   ambience: number;
-  quality: 'high' | 'low';
+  quality: QualityLevel | 'auto';
   shake: boolean;
+  adaptive: boolean;        // lower the render resolution when frames get slow
+  reducedMotion: boolean;   // no camera shake or sway, calmer cloth
+  reducedFlash: boolean;    // lightning glows softly instead of flashing
+  stats: boolean;           // on-screen FPS and draw calls
 }
 
-const DEFAULTS: Settings = { master: 0.8, music: 0.6, sfx: 0.85, ambience: 0.7, quality: 'high', shake: true };
+const DEFAULTS: Settings = { master: 0.8, music: 0.6, sfx: 0.85, ambience: 0.7, quality: 'auto', shake: true, adaptive: true, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, reducedFlash: false, stats: false };
 const K_SETTINGS = 'dungeonbreak.settings.v1';
 const K_BEST = 'dungeonbreak.bestTime.v1';
 const K_ESCAPES = 'dungeonbreak.escapes.v1';
@@ -32,7 +38,11 @@ export class SettingsManager {
   private listeners: ((s: Settings) => void)[] = [];
 
   constructor() {
-    this.data = { ...DEFAULTS, ...read<Partial<Settings>>(K_SETTINGS, {}) };
+    const saved = read<Partial<Settings>>(K_SETTINGS, {});
+    this.data = { ...DEFAULTS, ...saved };
+    // Before the four presets existed 'high' was the default, not a choice: let detection decide. 'low' was a choice, keep it.
+    if (!('adaptive' in saved) && saved.quality === 'high') this.data.quality = 'auto';
+    if (!['auto', 'low', 'medium', 'high', 'ultra'].includes(this.data.quality)) this.data.quality = 'auto';
   }
 
   set<K extends keyof Settings>(key: K, value: Settings[K]) {

@@ -104,7 +104,7 @@ Click the game once to give it keyboard focus. Arrow keys and Space never scroll
 `tests/playtest-harness.js` is a dev-only helper for scripted play-tests in the browser (`npm run dev`, then in the console: `eval(await (await fetch('/tests/playtest-harness.js')).text())`). It sends real key events and steps the game loop; `T.startSingle()`, `T.solve[i]()` and `T.toRoom(n)` drive the single-player solutions. It is not part of the production build.
 
 ## Settings & saves
-Master, music, SFX and ambience volume; graphics quality (High: bloom, shadows, 1.5× pixel ratio; Low: none of those, fewer particles; applies to the next run); camera shake; fullscreen. Settings, the best escape time and the escape count are saved in `localStorage` (failures are ignored, for sandboxed iframes).
+Master, music, SFX and ambience volume; graphics quality (Auto, Low, Medium, High, Ultra), adaptive resolution, reduced motion, reduced flashing and a performance readout (see [GRAPHICS_UPGRADE.md](GRAPHICS_UPGRADE.md)); camera shake; fullscreen. Settings, the best escape time and the escape count are saved in `localStorage` (failures are ignored, for sandboxed iframes).
 
 ## Project layout
 ```

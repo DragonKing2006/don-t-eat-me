@@ -75,7 +75,7 @@ export class LeverPuzzle implements IPuzzle {
     g.add(this.cleaver);
 
     // Prison dressing.
-    const straw = mesh(new THREE.ConeGeometry(1.3, 0.35, 9), mat(0xc9a64e));
+    const straw = mesh(new THREE.ConeGeometry(1.3, 0.35, 9), mat(0xc9a64e, { kind: 'cloth' }));
     straw.position.set(0, 0.17, cz + 4.4); straw.scale.z = 0.7;
     g.add(straw);
     prop(env, 'box_small', -8.4, 6.2);
@@ -88,9 +88,6 @@ export class LeverPuzzle implements IPuzzle {
       const c = chain(2.2); c.position.set(x, 3.6, cz + z); g.add(c);
       const cuff = mesh(new THREE.TorusGeometry(0.15, 0.04, 5, 10), mat(0x55555f, { metal: 0.6 })); cuff.position.set(x, 1.3, cz + z); g.add(cuff);
     }
-    const puddle = new THREE.Mesh(new THREE.CircleGeometry(0.9, 14), new THREE.MeshStandardMaterial({ color: 0x1d2a40, roughness: 0.05, metalness: 0.3 }));
-    puddle.rotation.x = -Math.PI / 2; puddle.position.set(-6.2, 0.07, cz + 3.2); puddle.scale.y = 0.6;
-    g.add(puddle);
     this.interactables.push({ id: 'straw', label: 'STRAW BED', x: 0, z: cz + 4.4, r: 1.2, examine: 'Your straw bed. You woke up here, alone. The other potatoes were taken. You are the last one.' });
   }
 
@@ -106,6 +103,7 @@ export class LeverPuzzle implements IPuzzle {
       const cz = env.room.cz;
       env.particles.emit({ x: -6.2, y: 4.6, z: cz + 3.2, count: 1, color: 0x9fd8ff, size: [0.12, 0.14], life: [0.95, 0.95], speed: [0, 0], gravity: 9.8, additive: true });
       env.wait(0.9).then(() => {
+        env.fx.water?.ripple(-6.2, cz + 3.2, 1);
         env.audio.play('drip', { pos: { x: -6.2, y: 0.2, z: cz + 3.2 } });
         env.particles.emit({ x: -6.2, y: 0.15, z: cz + 3.2, count: 5, color: 0x9fd8ff, size: [0.05, 0.08], life: [0.2, 0.4], speed: [0.6, 1.2], dir: [0, 1, 0], spread: 0.7, gravity: 6, additive: true });
       });

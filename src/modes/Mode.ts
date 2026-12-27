@@ -5,6 +5,7 @@ import type { Input } from '../core/Input';
 import type { SettingsManager } from '../core/Settings';
 import type { CameraController } from '../systems/CameraController';
 import type { UI } from '../ui/UI';
+import type { SceneFX } from '../graphics/SceneFX';
 
 export interface Result {
   mode: 'escape' | 'catch' | 'online' | 'horror';
@@ -30,6 +31,7 @@ export interface ModeCtx {
 export interface GameMode {
   readonly scene: THREE.Scene;
   readonly cam: CameraController;
+  readonly fx?: SceneFX;            // atmosphere, water, cloth, debris; read by the renderer
   update(dt: number): void;
   dispose(): void;
 }

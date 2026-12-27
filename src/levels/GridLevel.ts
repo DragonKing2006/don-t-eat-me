@@ -1,10 +1,14 @@
 import * as THREE from 'three';
 import { Grid, CELL } from '../shared/grid.ts';
 import { CollisionWorld } from '../systems/Collision';
-import { Batch, type Assets } from '../core/Assets';
+import { Batch, disposeTree, type Assets } from '../core/Assets';
 import { FX, type Particles, type Emitter } from '../systems/Particles';
 import type { AudioManager } from '../audio/AudioManager';
 import { torch, mat, box, mesh, glow, Gate } from './Kit';
+import { Q } from '../graphics/QualityManager';
+import { SceneFX, type Mood } from '../graphics/SceneFX';
+import type { Edge } from '../graphics/InstanceManager';
+import type { Rect } from '../graphics/Water';
 
 // Builds a playable 3D level from a grid map (online maps and horror rooms) out of KayKit models,
 // plus a small pool of point lights that follows the player so big maps stay fast.
@@ -27,6 +31,7 @@ export const THEMES: Record<string, Theme> = {
   h_final: { floor: 'floor_tile_large', floor2: 'floor_tile_small_decorated', big: ['pillar_decorated'], deco: ['skull_candle', 'candle_triple'], bg: 0x0a0612, fog: [11, 36], ambient: [0x3a2458, 1.0], hemi: [0xb080ff, 0x0e0a16, 0.55], key: 0.35, torch: 0xffd485, accent: 0xffd485 },
 };
 
+const FLAG: Record<string, number> = { prison: 0x34507a, kitchen: 0xb0762e, crypt: 0x59357e, h_cell: 0x3a4256, h_kitchen: 0x6a4a30, h_dark: 0x33303a, h_boil: 0x6e2a1c, h_pantry: 0x5c5236, h_final: 0x4a2c5e };
 const hash = (c: number, r: number) => ((c * 73856093) ^ (r * 19349663)) >>> 0;
 const WALL_H = 2.2;
 const SOLID = '#tE ';
@@ -50,7 +55,7 @@ export class GridLevel {
 
   constructor(
     scene: THREE.Scene, readonly grid: Grid, themeId: string, private assets: Assets,
-    private particles: Particles, audio: AudioManager, quality: 'high' | 'low',
+    private particles: Particles, audio: AudioManager, online = false,
   ) {
     const th = this.theme = THEMES[themeId];
     scene.add(this.group);
@@ -59,19 +64,56 @@ export class GridLevel {
     this.group.add(new THREE.AmbientLight(th.ambient[0], th.ambient[1]));
     this.group.add(new THREE.HemisphereLight(th.hemi[0], th.hemi[1], th.hemi[2]));
     this.sun = new THREE.DirectionalLight(0xffffff, th.key);
-    this.sun.castShadow = quality === 'high' && th.key > 0.1;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    // Dark chambers keep the shadow setup (drawn once): turning it off would recompile every material mid-game.
+    this.sun.castShadow = Q.p.shadow > 0; this.sun.shadow.autoUpdate = th.key > 0.1; this.sun.shadow.needsUpdate = true;
+    this.sun.shadow.mapSize.setScalar(Math.min(2048, Q.p.shadow || 1024));
     Object.assign(this.sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 60 });
     this.sun.shadow.bias = -0.0008; this.sun.shadow.normalBias = 0.03;
     this.group.add(this.sun, this.sun.target);
-    for (let i = 0; i < (quality === 'high' ? 8 : 4); i++) {
+    for (let i = 0; i < Q.p.lights; i++) {
       const l = new THREE.PointLight(th.torch, 0, 13, 1.6);
       this.pool.push(l); this.group.add(l);
     }
     grid.buildCollision(this.world);
     this.exit = grid.exit();
     this.build(audio);
+    const horror = themeId.startsWith('h_');
+    this.fx = new SceneFX(scene, { mood: horror ? 'horror' : themeId === 'kitchen' ? 'warm' : themeId as Mood, world: this.world, particles, audio, sun: this.sun, online });
+    this.dress(themeId, horror);
   }
+  readonly fx: SceneFX;
+
+  // Everything visual that grows out of the map: puddles, wall-base clutter, webs, flags, ornaments, fog lights.
+  private dress(id: string, horror: boolean) {
+    const g = this.grid, fx = this.fx, th = this.theme;
+    for (const s of this.sources) fx.light(s.pos, s.color, s.power);
+    if (this.exitGate) fx.watch(this.exitGate, 1.1);
+    const wall = (c: number, r: number) => '#t'.includes(g.ch(c, r)), free = (c: number, r: number) => '.,p*'.includes(g.ch(c, r));
+    // Any lettered cell means something to the player: keep it dry and clear.
+    const avoid: { x: number; z: number; r: number }[] = [], edges: Edge[] = [], channels: Rect[] = [];
+    let flags = 0, webs = 0, props = 0;
+    for (let r = 0; r < g.h; r++) for (let c = 0; c < g.w; c++) {
+      const ch = g.ch(c, r), x = g.x(c), z = g.z(r), h = hash(c, r);
+      if (/[0-9a-zA-Z<>^=]/.test(ch) && !'tpcBITCOFA'.includes(ch) || ch === 'v') avoid.push({ x, z, r: 1.25 });
+      if (ch === 'D' || ch === '=') { const along = wall(c - 1, r) || wall(c + 1, r); for (const s of [-1, 1]) fx.touchables.push(new THREE.Vector3(x + (along ? s : 0), 1.8, z + (along ? 0 : s))); }
+      if (ch === ',' && g.ch(c - 1, r) !== ',') { let n = 1; while (g.ch(c + n, r) === ',') n++; channels.push({ x: x + (n - 1) * CELL / 2, z, w: n * CELL, d: CELL }); }
+      if (!free(c, r)) continue;
+      for (const [dc, dr] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) if (wall(c + dc, r + dr)) edges.push({ x: x + dc * 0.98, z: z + dr * 0.98, nx: -dc, nz: -dr, len: CELL });
+      const north = wall(c, r - 1), side = wall(c - 1, r) ? -1 : wall(c + 1, r) ? 1 : 0;
+      if (ch !== '.') continue;
+      if (north && side && webs < 10) { webs++; fx.curtain(x + side * 0.62, 2.1, z - 0.62, side * -Math.PI / 4 + (side > 0 ? Math.PI : 0), 1.0, 0.95, 0, 'web'); }
+      else if (north && g.ch(c, r - 1) === '#' && h % 9 === 1 && flags < 7) { flags++; fx.curtain(x, 2.05, z - 0.9, 0, 1.15, 1.35, FLAG[id] ?? 0x5a2a26); }
+      if ((north || side) && h % 13 === 2 && props < 12 && !avoid.some((a) => Math.hypot(a.x - x, a.z - z) < 2.6)) {
+        props++; fx.prop(id.includes('kitchen') || id === 'h_pantry' ? (h & 64 ? 'pot' : 'crate') : h & 64 ? 'rock' : 'pot', x + side * 0.6, z - (north ? 0.6 : 0), 0.85, h, -1, horror ? 'chef' : 'any');
+      }
+    }
+    fx.scatter(edges, 1000 + g.w * 31 + g.h, avoid, id === 'crypt' || id === 'h_final' ? 'crypt' : horror ? 'horror' : id === 'kitchen' ? 'kitchen' : 'prison');
+    const deep = new THREE.Color(th.bg).lerp(new THREE.Color(0x26343a), 0.7).getHex(), b = g.bounds;
+    if (channels.length && id === 'kitchen') fx.addWater(channels, avoid, deep, 0.75);
+    else if (id !== 'kitchen' && id !== 'h_pantry') fx.addWater([{ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX, d: b.maxZ - b.minZ }], avoid, deep);
+  }
+
+  dispose() { this.fx.dispose(); this.group.removeFromParent(); disposeTree(this.group); }
 
   private build(audio: AudioManager) {
     const g = this.grid, th = this.theme, a = this.assets, b = new Batch(a);
@@ -209,7 +251,7 @@ export class GridLevel {
     }
     this.group.add(b.build());
     if (caps.length) {
-      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(CELL + 0.04, 0.14, CELL + 0.04), mat(0x86839f, { rough: 0.95 }), caps.length);
+      const im = new THREE.InstancedMesh(new THREE.BoxGeometry(CELL + 0.04, 0.14, CELL + 0.04), mat(0x6a677f, { rough: 0.95 }), caps.length);
       caps.forEach((m, i) => im.setMatrixAt(i, m));
       im.receiveShadow = true;
       this.group.add(im);
@@ -270,10 +312,14 @@ export class GridLevel {
     if (!t) return;
     t.emitters.forEach((e) => (e.active = false));
     t.obj.userData.opening = true;
+    const p = t.obj.position;
+    if (tag[0] === 'D') { this.fx.impact(p.x, 0.4, p.z, 18); this.fx.ceilingDust(p.x, p.z, 14, 2.6); }
+    else this.particles.emit({ ...FX.steam(p.x, 0.4, p.z), count: 18, jitter: 1 });
   }
 
   update(dt: number, focus: THREE.Vector3) {
     this.t += dt;
+    this.fx.update(dt, focus);
     this.exitGate?.update(dt);
     for (const t of this.toggles.values()) {
       if (!t.obj.userData.opening || !t.obj.visible) continue;
@@ -290,7 +336,8 @@ export class GridLevel {
       const near = [...this.sources].sort((p, q) => p.pos.distanceToSquared(focus) - q.pos.distanceToSquared(focus));
       this.pool.forEach((l, i) => {
         const s = near[i];
-        l.visible = !!s;
+        // Unused lights stay on at zero power: changing the light count would recompile every material.
+        l.userData.power = 0;
         if (s) { l.position.copy(s.pos); l.color.setHex(s.color); l.userData.power = s.power; }
       });
     }

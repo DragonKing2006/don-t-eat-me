@@ -1,3 +1,4 @@
+import { Q, LEVELS } from '../graphics/QualityManager';
 import type { AudioManager } from '../audio/AudioManager';
 import type { SettingsManager } from '../core/Settings';
 import { POTATO_LOOK, type PotatoState } from '../config/palette';
@@ -13,6 +14,9 @@ export type ToastKind = 'good' | 'bad' | 'hint' | 'magic';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 const mmss = (s: number) => { const t = Math.max(0, Math.ceil(s)); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
+
+// On/off settings: the button's data-act and its id (set-<name>) both use the setting's own name.
+const TOGGLES = ['shake', 'adaptive', 'reducedMotion', 'reducedFlash', 'stats'] as const;
 
 export class UI {
   screen: ScreenId = null;
@@ -67,8 +71,9 @@ export class UI {
   fade(on: boolean) { $('fade').classList.toggle('on', on); }
 
   syncToggles() {
-    $('set-quality').textContent = this.settings.data.quality === 'high' ? 'HIGH' : 'LOW';
-    $('set-shake').textContent = this.settings.data.shake ? 'ON' : 'OFF';
+    const d = this.settings.data;
+    $('set-quality').textContent = d.quality === 'auto' ? `AUTO (${Q.level.toUpperCase()})` : d.quality.toUpperCase();
+    for (const k of TOGGLES) $(`set-${k}`).textContent = d[k] ? 'ON' : 'OFF';
   }
 
   result(r: { win: boolean; headline: string; sub: string; stats: [string, string][]; newRecord?: boolean }, buttons: [string, string][]) {
@@ -110,8 +115,9 @@ export class UI {
   private click(b: HTMLElement) {
     const act = b.dataset.act!;
     this.audio.play(act === 'back' ? 'back' : 'select');
-    if (act === 'quality') { this.settings.set('quality', this.settings.data.quality === 'high' ? 'low' : 'high'); this.syncToggles(); return; }
-    if (act === 'shake') { this.settings.set('shake', !this.settings.data.shake); this.syncToggles(); return; }
+    if (act === 'quality') { const o = ['auto', ...LEVELS] as const; this.settings.set('quality', o[(o.indexOf(this.settings.data.quality) + 1) % o.length]); this.syncToggles(); return; }
+    const tg = TOGGLES.find((k) => k === act);
+    if (tg) { this.settings.set(tg, !this.settings.data[tg]); this.syncToggles(); return; }
     this.onAction(act);
   }
 

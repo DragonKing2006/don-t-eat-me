@@ -5,6 +5,7 @@ import type { Particles } from '../systems/Particles';
 import type { AudioManager } from '../audio/AudioManager';
 import { ROOMS, roomZ, type RoomDef } from '../config/rooms';
 import { Gate, torch, portal, at, type Torch } from './Kit';
+import { cloneMat } from '../graphics/MaterialLibrary';
 import type { IPuzzle } from '../puzzles/Puzzle';
 
 // Builds one dungeon room shell from KayKit pieces: a 20×16 floor, walls, corner pillars,
@@ -121,7 +122,7 @@ export function buildRoom(env: BuildEnv, index: number, puzzle: IPuzzle): Room {
     // The entrance arch sits between the camera and the potato: let it fade too.
     entrance.group.traverse((c) => {
       const m = c as THREE.Mesh;
-      if (m.isMesh) { m.material = (m.material as THREE.Material).clone(); m.material.userData.keep = false; }
+      if (m.isMesh) { m.material = cloneMat(m.material as THREE.Material); }
     });
     const mats: THREE.Material[] = [];
     entrance.group.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) mats.push(m.material as THREE.Material); });

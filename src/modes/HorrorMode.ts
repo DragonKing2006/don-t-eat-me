@@ -78,6 +78,7 @@ export class HorrorMode implements GameMode {
   private marks: Sym[];                       // one memory mark per room 1-5, random every run
   private seen = [false, false, false, false, false];
   private markSpot: { x: number; z: number } | null = null;
+  private markDraw: THREE.Material[] = [];
   // The ONLY-ONE items.
   private plate = { have: false, used: false };
   private candle = { energy: CANDLE_SEC, lit: false, out: false };
@@ -94,14 +95,12 @@ export class HorrorMode implements GameMode {
   private gateT = -1;
   private graceT = 0;
   private spotted = 0;
-  private quality: 'high' | 'low';
+  get fx() { return this.level?.fx; }
 
-  constructor(private ctx: ModeCtx, quality: 'high' | 'low') {
-    this.quality = quality;
+  constructor(private ctx: ModeCtx) {
     this.cam = new CameraController(innerWidth / innerHeight);
     this.cam.shakeEnabled = ctx.settings.data.shake;
     this.cam.height = 9.5; this.cam.back = 7.5; this.cam.rate = 5;
-    this.particles.quality = quality === 'low' ? 0.45 : 1;
     this.scene.add(this.particles.group, this.potato.root, this.chef.root, this.candleLight, this.glowLight);
     this.camoObj = ctx.assets.clone('crate_potatoes');
     this.camoObj.scale.setScalar(1.3); this.camoObj.visible = false;
@@ -121,11 +120,11 @@ export class HorrorMode implements GameMode {
     const ctx = this.ctx, def = HORROR_ROOMS[i];
     this.room = i;
     this.loops.forEach((l) => l.stop(0.5)); this.loops = [];
-    if (this.level) { this.scene.remove(this.level.group); disposeTree(this.level.group); }
+    this.level?.dispose();
     this.particles.clear();
-    this.its = []; this.near = null; this.markSpot = null; this.gateT = -1;
+    this.its = []; this.near = null; this.markSpot = null; this.markDraw = []; this.gateT = -1;
     this.grid = new Grid(def.rows);
-    this.level = new GridLevel(this.scene, this.grid, THEMES[i], ctx.assets, this.particles, ctx.audio, this.quality);
+    this.level = new GridLevel(this.scene, this.grid, THEMES[i], ctx.assets, this.particles, ctx.audio);
     const open = new Grid(def.rows.map((r) => r.replace(/[DS]/g, '.'))).exit();
     this.exitPt = { x: open.ix, z: open.iz };
     const s = this.grid.find('p')[0], c = this.grid.find('c')[0];
@@ -137,6 +136,17 @@ export class HorrorMode implements GameMode {
     this.chef.root.position.set(c.x, 0, c.z); this.chef.pose = 'idle'; this.chef.setAngry(0); this.chef.root.visible = true;
     this.cam.target.set(s.x, 0.5, s.z + 0.5); this.cam.snap();
     this.build(i);
+    const fx = this.level.fx, grid = this.grid;
+    fx.track(this.potato, 'potato'); fx.track(this.chef, 'chef'); fx.hang(this.level.group);
+    fx.hiddenAt = (x, z) => this.camo.t > 0 || grid.hidden(x, z);
+    fx.light(this.candleLight.position, 0xffa050, 14, () => this.candleLight.intensity > 0);
+    if (def.id === 'lastdoor') {
+      // The rune door hums with stray current until it is opened; a storm shows through the broken roof.
+      const d = this.spot('D')[0], P = this.spot('P')[0];
+      if (d && P) fx.bolts.arc(new THREE.Vector3(P.x, 1.3, P.z - 0.3), new THREE.Vector3(d.x, 1.4, d.z), 5, { color: 0xb080ff, width: 0.03, light: 8 }, () => this.phase === 'play' && this.its.some((k) => k.id === 'panel'));
+      fx.stormFrom(() => new THREE.Vector3(this.pos.x + (Math.random() - 0.5) * 14, 6.5, this.pos.z - 9));
+    }
+    if (def.id === 'boiling') { const s = this.spot('1')[0]; fx.bolts.arc(new THREE.Vector3(s.x - 1.4, 2.0, s.z - 0.9), new THREE.Vector3(s.x - 0.2, 1.6, s.z - 0.9), 4.5, { color: 0x9fd8ff, width: 0.025, light: 6 }, () => true); }
     ctx.audio.startAmbience(AMB[i]);
     ctx.audio.music?.stop();
     ctx.ui.riddleCard(i + 1, def.title, def.place, def.objective);
@@ -161,7 +171,7 @@ export class HorrorMode implements GameMode {
       (plaque.material as THREE.Material).side = THREE.DoubleSide;
       const halo = mesh(new THREE.CircleGeometry(0.6, 24), glow(0xffd485, 0.18), false); halo.position.set(gs.x, 1.25, gs.z + 0.25);
       (halo.material as THREE.Material).side = THREE.DoubleSide;
-      this.add(stand); this.add(plaque); this.add(halo);
+      this.add(stand); this.add(plaque); this.add(halo); plaque.renderOrder = 31; halo.renderOrder = 30; this.markDraw = [plaque.material as THREE.Material, halo.material as THREE.Material];
       this.markSpot = { x: gs.x, z: gs.z };
       this.its.push({ id: 'mark', label: 'A GLOWING MARK', x: gs.x, z: gs.z, r: 2, examine: `A ${SYM_NAME[this.marks[i]]} mark burns on the stone. Something tells you to remember it.`, sym: this.marks[i] });
     }
@@ -263,8 +273,8 @@ export class HorrorMode implements GameMode {
         const rune = mesh(new THREE.PlaneGeometry(0.7, 0.4), glow(0xffd485, 0.6), false); rune.rotation.x = -Math.PI / 2.6; rune.position.set(p.x, 1.15, p.z - 0.25); this.add(rune);
         const q = this.spot('q')[0];
         // The hint is a torn paper on the floor by the door (read it with E).
-        const sheet = mesh(new THREE.PlaneGeometry(0.62, 0.78), new THREE.MeshStandardMaterial({ map: paperTexture(SHEET_TEXT), roughness: 0.9 }), false);
-        sheet.rotation.set(-Math.PI / 2, 0, 0.2); sheet.position.set(q.x, 0.03, q.z); this.add(sheet);
+        const sheet = mesh(new THREE.PlaneGeometry(0.62, 0.78), ((map) => new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffe8c0, emissiveIntensity: 0.35, roughness: 0.9 }))(paperTexture(SHEET_TEXT)), false);
+        sheet.rotation.set(-Math.PI / 2, 0, 0.2); sheet.position.set(q.x, 0.08, q.z); this.add(sheet);
         this.its.push({ id: 'inscription', label: 'A TORN PAPER', x: q.x, z: q.z, r: 1.6, examine: `Written in a shaky hand: "${SHEET_TEXT}"` });
         this.codeOptions = shuffle([this.marks[0], this.marks[1], this.marks[2], this.marks[3], this.marks[4], ...shuffle(ALL_SYMS.filter((x) => !this.marks.includes(x))).slice(0, 3)]);
         this.its.push({ id: 'panel', label: 'THE DOOR PANEL', x: p.x, z: p.z, r: 1.4, verb: 'Enter the code', examine: 'Three empty slots and eight carved marks. One attempt.', act: () => this.openCode() });
@@ -289,7 +299,8 @@ export class HorrorMode implements GameMode {
     const lv = lever('rune'); lv.group.position.set(sp.x, 0, sp.z); this.add(lv.group);
     const it: It = { id: 'lever', label: 'A LEVER', x: sp.x, z: sp.z, r: 1.4, verb, examine: 'A heavy iron lever. It will not be quiet.', act: () => {
       this.ctx.audio.play('lever', { pos: { x: sp.x, y: 1, z: sp.z } });
-      this.tw.to(0.4, (k) => (lv.pivot.rotation.x = -0.65 + 1.3 * k));
+      this.potato.reach = new THREE.Vector3(sp.x, 1.2, sp.z);
+      void this.tw.to(0.4, (k) => (lv.pivot.rotation.x = -0.65 + 1.3 * k)).then(() => { this.potato.reach = null; });
       it.used = true; then();
     } };
     this.its.push(it);
@@ -298,6 +309,7 @@ export class HorrorMode implements GameMode {
   private openAll(kind: 'D' | 'S') {
     for (const t of this.level!.toggles.keys()) if (t.startsWith(kind)) this.level!.open(t, this.outerWall(t));
     this.ai.rebuild();
+    if (kind === 'D' && this.room === 5) for (const d of this.spot('D')) this.fx!.zap(new THREE.Vector3(d.x, 2.6, d.z), new THREE.Vector3(d.x, 0.1, d.z), 0xb080ff, 18);
     if (kind === 'D') this.ctx.audio.play('gateOpen', { pos: { x: this.pos.x, y: 1, z: this.pos.z } });
   }
 
@@ -363,13 +375,15 @@ export class HorrorMode implements GameMode {
       this.ai.x = ok ? fx : this.pos.x + 1.2; this.ai.z = ok ? fz : this.pos.z;
       a.play('chefLaugh', { pos: { x: this.ai.x, y: 2, z: this.ai.z } });
     }
-    this.ai.state = 'capture';
+    this.ai.state = 'capture'; this.fx!.chefWatches = true; this.fx!.dofTarget = this.pos;
     this.chef.root.position.set(this.ai.x, 0, this.ai.z);
     this.chef.faceTowards(this.pos.x, this.pos.z);
     this.chef.pose = 'grab';
-    void this.tw.wait(0.45).then(() => {
-      this.chef.handR.add(this.potato.root);
-      this.potato.root.position.set(0, -0.7, 0.1); this.potato.pose = 'held';
+    // He lunges the last step, so the hand that closes is really on the potato.
+    const sx = this.ai.x, sz = this.ai.z, dx = this.pos.x - sx, dz = this.pos.z - sz, far = Math.hypot(dx, dz), go = far > 1.2 ? 1 - 1.2 / far : 0;
+    void this.tw.to(0.45, (k) => { this.ai.x = sx + dx * go * k; this.ai.z = sz + dz * go * k; this.chef.root.position.set(this.ai.x, 0, this.ai.z); }).then(() => {
+      this.chef.grip(this.potato.root); this.potato.pose = 'held';
+      this.fx!.impact(this.pos.x, 0.6, this.pos.z, 12); this.fx!.burst(this.pos.x, this.pos.z, 2.4);
       this.chef.pose = 'lift';
       a.play('capture'); a.play('clang');
       this.cam.shake(0.35);
@@ -543,11 +557,18 @@ export class HorrorMode implements GameMode {
     }
     this.chef.update(dt);
     const st = this.ai.state;
+    // His head only follows the potato once he actually knows about it. Fog, lens and colour tighten with the danger.
+    const gap = Math.hypot(this.ai.x - this.pos.x, this.ai.z - this.pos.z), fx = this.fx!;
+    if (this.phase !== 'over') fx.chefWatches = st === 'chase' || st === 'suspicious';
+    fx.threat = st === 'chase' ? 1 : st === 'waiting' ? 0.15 : Math.max(0, 1 - gap / 12) * 0.6;
+    this.cam.chase = st === 'chase' ? 1 : 0; this.chef.chase = this.cam.chase;
     this.alert.visible = st === 'chase';
     this.ask.visible = st === 'suspicious' || st === 'investigate' || st === 'search';
     ui.hrAware(st === 'chase' ? 'HUNTING YOU' : st === 'search' ? 'SEARCHING' : st === 'suspicious' || st === 'investigate' ? 'SUSPICIOUS' : st === 'waiting' ? 'BEHIND THE DOOR...' : 'UNSEEN', st);
 
     // Memory marks: once you have seen it up close (or walk out past it) it is yours.
+    // Close enough to be remembered: the mark also shows over wall tops and lintels that would hide it from the camera.
+    if (this.markSpot) { const far = Math.hypot(this.markSpot.x - this.pos.x, this.markSpot.z - this.pos.z) >= 4.5; this.markDraw.forEach((m) => { m.depthTest = far; }); }
     if (this.markSpot && this.room < 5 && !this.seen[this.room] && Math.hypot(this.markSpot.x - this.pos.x, this.markSpot.z - this.pos.z) < 4.5) this.recordMark();
 
     // Exit.
@@ -614,7 +635,8 @@ export class HorrorMode implements GameMode {
     a.play('whoosh', { pos: { x: from.x, y: 1, z: from.z } });
     void this.tw.to(0.55, (k) => { plate.position.set(from.x + (land.x - from.x) * k, 0.9 + Math.sin(k * Math.PI) * 1.6, from.z + (land.z - from.z) * k); plate.rotation.z = k * 12; })
       .then(() => {
-        plate.position.y = 0.05; plate.rotation.set(0, 0, 0);
+        this.scene.remove(plate); plate.geometry.dispose();
+        this.fx!.shards.shatter('plate', land.x, 0.12, land.z, { x: dx * 1.6, y: 1.4, z: dz * 1.6 }, 1, 0); this.fx!.burst(land.x, land.z, 0.9);
         a.play('clang', { pos: { x: land.x, y: 0.3, z: land.z } }); a.play('bonk', { pos: { x: land.x, y: 0.3, z: land.z } });
         this.particles.emit({ x: land.x, y: 0.3, z: land.z, count: 14, color: 0xe8e2d0, size: [0.08, 0.16], life: [0.4, 0.8], speed: [1.5, 3], spread: 1, gravity: 7 });
         this.noise(land.x, land.z, 28);
@@ -631,6 +653,7 @@ export class HorrorMode implements GameMode {
     this.ctx.audio.music?.stop();
     this.ctx.ui.showHud(null);
     this.ctx.ui.hideCode();
+    this.level?.dispose();
     disposeTree(this.scene);
   }
 }

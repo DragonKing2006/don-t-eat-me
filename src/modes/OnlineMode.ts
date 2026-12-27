@@ -72,16 +72,14 @@ export class OnlineMode implements GameMode {
   private startAt = 0;
   private lastSec = -1;
   private t = 0;
-  private quality: 'high' | 'low';
+  get fx() { return this.level?.fx; }
   slots: Record<string, number> = {};
 
-  constructor(private ctx: ModeCtx, private net: Net, quality: 'high' | 'low', first: RoundMsg) {
-    this.quality = quality;
+  constructor(private ctx: ModeCtx, private net: Net, first: RoundMsg) {
     this.me = net.id;
     this.cam = new CameraController(innerWidth / innerHeight);
     this.cam.shakeEnabled = ctx.settings.data.shake;
     this.cam.height = 11; this.cam.back = 8.5; this.cam.rate = 7;
-    this.particles.quality = quality === 'low' ? 0.45 : 1;
     this.scene.add(this.particles.group);
     // The one Mini Potato: a tiny golden potato with a face, a halo and sparkles.
     this.key = new Potato('raw');
@@ -101,21 +99,25 @@ export class OnlineMode implements GameMode {
     this.alive = true; this.compass = null; this.spectate = 0; this.dashLocal = 0; this.lastSec = -1; this.dashUsed = false;
     for (const a of this.avatars.values()) this.scene.remove(a.root);
     this.avatars.clear();
-    if (this.level) { this.scene.remove(this.level.group); disposeTree(this.level.group); }
+    this.level?.dispose();
     if (this.trap?.trap) this.scene.remove(this.trap.trap.group);
     this.trap = new TrapAbility();
     this.particles.clear();
     const def = ONLINE_MAPS.find((d) => d.id === m.map)!;
     this.grid = new Grid(def.rows);
-    this.level = new GridLevel(this.scene, this.grid, THEME[m.map], this.ctx.assets, this.particles, this.ctx.audio, this.quality);
+    this.level = new GridLevel(this.scene, this.grid, THEME[m.map], this.ctx.assets, this.particles, this.ctx.audio, true);
     const ex = this.level.exit;
     this.level.world.circle(ex.ix, ex.iz, R.WARD_R, { potato: false, chef: true });   // same ward as the server
     this.wardRing = mesh(new THREE.RingGeometry(R.WARD_R - 0.12, R.WARD_R, 48), glow(0x45cfe5, 0.6), false);
-    this.wardRing.rotation.x = -Math.PI / 2; this.wardRing.position.set(ex.ix, 0.05, ex.iz);
+    this.wardRing.rotation.x = -Math.PI / 2; this.wardRing.position.set(ex.ix, 0.08, ex.iz);
     this.level.group.add(this.wardRing);
     const camp = mesh(new THREE.RingGeometry(R.CAMP_R - 0.06, R.CAMP_R, 64), glow(0x45cfe5, 0.14), false);
-    camp.rotation.x = -Math.PI / 2; camp.position.set(ex.ix, 0.04, ex.iz);
+    camp.rotation.x = -Math.PI / 2; camp.position.set(ex.ix, 0.075, ex.iz);
     this.level.group.add(camp);
+    const grid = this.grid, fx = this.level.fx;
+    fx.hiddenAt = (x, z) => grid.hidden(x, z);
+    // The ward crackles across the gate while it burns the chef.
+    fx.bolts.arc(new THREE.Vector3(ex.ix - 1.6, 0.3, ex.iz), new THREE.Vector3(ex.ix + 1.6, 0.4, ex.iz), 0.5, { color: 0xff8a4a, width: 0.03, light: 6 }, () => !!this.snap?.ward);
     for (const [id, role] of Object.entries(m.roles)) this.addAvatar(id, role, m.slots[id], m.spawns[id]);
     const [x, z] = m.spawns[this.me] ?? [0, 0];
     this.pos.set(x, 0, z); this.vel.set(0, 0, 0);
@@ -144,12 +146,13 @@ export class OnlineMode implements GameMode {
     else { potato = new Potato(role); potato.setExpression('determined'); root.add(potato.root); }
     const color = R.SLOT_COLOR[slot] ?? 0xffffff;
     const ring = mesh(new THREE.RingGeometry(role === 'chef' ? 0.95 : 0.55, role === 'chef' ? 1.1 : 0.66, 32), glow(color, 0.75), false);
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03;
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.08;
     const label = nameTag(id === this.me ? 'YOU' : `P${slot + 1}`, color);
     label.position.y = role === 'chef' ? 3.6 : 2.45;
     root.add(ring, label);
     root.position.set(at[0], 0, at[1]);
     this.scene.add(root);
+    this.level!.fx.track(potato ?? chef!, chef ? 'chef' : 'potato');
     this.avatars.set(id, { id, slot, role, root, potato, chef, ring, label, buf: [], fl: 0, gone: false, px: at[0], pz: at[1], smokeT: 0 });
   }
 
@@ -234,6 +237,7 @@ export class OnlineMode implements GameMode {
       case 'dash': if (av) { a.play('dash', { pos: { x: av.root.position.x, y: 1, z: av.root.position.z } }); if (av.potato) av.potato.impulse(0.4); } break;
       case 'key_taken': {
         const mine = m.by === this.me;
+        { const k = this.key.root.position; if (this.key.root.visible) this.fx?.zap(new THREE.Vector3(k.x, 3.2, k.z), new THREE.Vector3(k.x, 0.4, k.z), 0xffd485, 12); }
         a.play('magic'); a.play('success');
         ui.olKey(mine ? 'MINI POTATO: YOU HAVE THE KEY!' : 'MINI POTATO: COLLECTED', mine ? 'mine' : 'taken');
         ui.olExit(mine);
@@ -257,7 +261,7 @@ export class OnlineMode implements GameMode {
             av.potato.pose = 'held'; av.potato.setExpression('dead');
             this.particles.emit({ x: p.x, y: 0.8, z: p.z, count: 30, color: [0xffd485, 0xffffff, 0xf1d9a0], size: [0.2, 0.45], life: [0.4, 0.9], speed: [2, 4], spread: 1, gravity: 4, additive: true, tex: 'star', spin: 4 });
             for (const c of this.avatars.values()) if (c.chef) c.chef.pose = 'grab';
-            this.cam.shake(0.25);
+            this.cam.shake(0.25); this.fx?.impact(p.x, 0.6, p.z, 16); this.fx?.burst(p.x, p.z, 2.2);
           }
           this.tw.wait(0.9).then(() => { av.gone = true; av.root.visible = false; for (const c of this.avatars.values()) if (c.chef && !this.ended) c.chef.pose = 'idle'; });
           const line = OUT_LINES[Math.floor(Math.random() * OUT_LINES.length)];
@@ -410,8 +414,10 @@ export class OnlineMode implements GameMode {
 
     // Danger: heartbeat and a scared face when the chef is near (potatoes only).
     const chef = this.chefAv();
+    this.cam.chase = 0;
     if (chef && role !== 'chef' && this.alive && playing && chef.root.visible) {
       const d = chef.root.position.distanceTo(this.pos);
+      this.cam.chase = Math.max(0, 1 - d / 8);
       if (meAv?.potato) meAv.potato.setExpression(d < 5 ? 'scared' : 'determined');
       this.heartT -= dt;
       if (d < 7 && this.heartT <= 0) { this.heartT = 0.3 + d / 7 * 0.6; a.play('heartbeat', { vol: 1.3 - d / 7 }); }
@@ -449,6 +455,7 @@ export class OnlineMode implements GameMode {
     this.particles.clear();
     this.ctx.audio.startAmbience(null);
     this.ctx.ui.showHud(null);
+    this.level?.dispose();
     disposeTree(this.scene);
   }
 }

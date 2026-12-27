@@ -68,7 +68,7 @@ npm run build && npm run zip
 
 Use `wss://` (secure) for any page served over HTTPS, which includes itch.io. For quick tests you can also add `?server=wss://YOUR-SERVER-HOST` to the game page's address. A build without an address shows "This build has no multiplayer server set" on the POTATO HUNT screen, and the offline modes keep working.
 
-## Free hosting: Render (checked, not yet deployed)
+## Free hosting: Render (deployed)
 
 Render's free web services support WebSockets. Its current docs say a free service sleeps after 15 minutes without HTTP requests **or WebSocket messages**, takes about a minute to wake on the next connection, and may be restarted at any time ([free plan docs](https://render.com/docs/free), [WebSockets on Render](https://render.com/docs/websocket), [changelog, Feb 2026](https://render-www.onrender.com/changelog/free-web-services-now-remain-active-while-receiving-websocket-messages)). That is fine for a game-jam demo; a restart ends running matches.
 
@@ -80,7 +80,7 @@ Steps (needs a Render account and the project in a GitHub/GitLab repository):
 4. Build the game with `VITE_MULTIPLAYER_URL=wss://<service>.onrender.com` and upload the ZIP to itch.io.
 5. The first player after a quiet spell waits about a minute while the server wakes; the game shows "CONNECTING..." meanwhile.
 
-**Status:** the server has been tested locally only (real browser tabs and the automated 2–6 player test). It has **not** been deployed to a public host, because that needs an account in your name, so public online play has **not** been tested. Other options: any VPS or always-on Node host that allows WebSockets works with `npm ci --omit=dev && node server/index.ts` behind HTTPS.
+**Status:** the server runs on Render's free plan as `dungeon-break-server` (`wss://dungeon-break-server.onrender.com`), and the GitHub Pages build connects to it. The automated 2–6 player test passes against a local server; a full match between several people on the public server has not been recorded as tested. Other options: any VPS or always-on Node host that allows WebSockets works with `npm ci --omit=dev && node server/index.ts` behind HTTPS.
 
 ## Local practice modes
 

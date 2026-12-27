@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { PAL } from '../config/palette';
 import { angleLerp, damp } from '../utils/tween';
+import { surface, pbr, cloneMat } from '../graphics/MaterialLibrary';
+import { ChefIK, type IKGoals } from '../animation/CharacterIK';
+import { Cloth } from '../physics/ClothSimulation';
+import { Q } from '../graphics/QualityManager';
+import type { Ground } from '../physics/GroundingSystem';
 
 // The obsessed chef: oversized, built from grouped meshes and animated procedurally
 // (no rigged model needed). Poses drive walk, run, trap placing, capture, anger and victory.
@@ -12,6 +17,7 @@ export type ChefPose = 'idle' | 'walk' | 'place' | 'grab' | 'lift' | 'angry' | '
 type RigSource = { make: () => THREE.Object3D | null; clips: THREE.AnimationClip[] };
 let RIG: RigSource | null = null;
 export function useChefModel(src: RigSource | null) { RIG = src && src.clips.length ? src : null; }
+const GRIP = new THREE.Vector3(0, -0.7, 0.1), HOLD = new THREE.Vector3(0, 0.5, 0);
 const RIG_SCALE = 1.55;   // 1.93 m cook → about 3 m: an oversized, cartoon-menacing chef
 
 interface Rig {
@@ -44,6 +50,19 @@ export class Chef {
   private t = 0;
   private stepSide = 0;
   onStep: (() => void) | null = null;
+  // Visual-only inputs: what he stands on, what he watches, what he grabs for, what he brushes past.
+  ground: Ground | null = null;
+  look: THREE.Vector3 | null = null;
+  touch: THREE.Vector3 | null = null;
+  chase = 0;                                    // 0..1: how hard he leans into a chase
+  onFoot: ((x: number, z: number) => void) | null = null;
+  private goals: IKGoals = { look: null, grab: null, touch: null, hold: null, place: false };
+  private carried: { obj: THREE.Object3D; from: THREE.Vector3; t: number } | null = null;
+  private wp = new THREE.Vector3();
+  private step() { this.onStep?.(); this.ik?.susp.impact(0.35); if (this.onFoot) { this.root.getWorldPosition(this.wp); this.onFoot(this.wp.x, this.wp.z); } }
+  ik: ChefIK | null = null;
+  private cloth: { c: Cloth; pins: THREE.Vector3[]; bone: THREE.Object3D }[] = [];
+  private bones: Record<string, THREE.Object3D | null> = {};
 
   private rig: Rig | null = null;
 
@@ -134,7 +153,7 @@ export class Chef {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       if (silhouette) { m.material = black; return; }
-      const own = (m.material as THREE.MeshStandardMaterial).clone();   // private copy so the anger tint is per chef
+      const own = surface((m.material as THREE.MeshStandardMaterial).clone(), { kind: 'chef', local: true });   // private copy so the anger tint is per chef
       own.userData.keep = false;
       mats.push(own); m.material = own;
     });
@@ -166,7 +185,7 @@ export class Chef {
       const panG = new THREE.Group();
       const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.26, 6), M(0x4a2e1a));
       handle.position.y = 0.13;
-      const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.05, 18), new THREE.MeshStandardMaterial({ color: 0x55525e, roughness: 0.35, metalness: 0.6, flatShading: true }));
+      const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.17, 0.05, 18), surface(new THREE.MeshStandardMaterial({ color: 0x8a8894, roughness: 0.4, metalness: 0.9 }), { kind: 'polished', local: true }));
       dish.position.y = 0.44;
       const inside = new THREE.Mesh(new THREE.CircleGeometry(0.17, 18), M(0x2a2830, 0.5));
       inside.rotation.x = -Math.PI / 2; inside.position.y = 0.466;
@@ -175,7 +194,48 @@ export class Chef {
     }
     this.root.add(this.handR);
     this.rig = { model, mixer, actions, current: null, hand: hand ?? model, head: head ?? model, spine: bone('Spine1'), mats, lastT: 0 };
+    for (const n of ['Hips', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot']) this.bones[n] = bone(n);
+    this.ik = new ChefIK(this.root, model, bone);
+    if (!silhouette && Q.p.cloth > 0 && this.bones.Hips) this.dressCloth(this.bones.Hips);
     this.play('idle', 0);
+  }
+
+  // A linen apron and a kitchen towel: Verlet sheets pinned to the hips, pushed around by the legs.
+  private dressCloth(hips: THREE.Object3D) {
+    this.root.updateMatrixWorld(true);
+    const S = RIG_SCALE, linen = cloneMat(pbr('fabric')), towel = cloneMat(pbr('fabric')) as THREE.MeshStandardMaterial;
+    linen.side = towel.side = THREE.DoubleSide; towel.color.setHex(0xa8432e);
+    const add = (nx: number, ny: number, at: (u: number, v: number) => THREE.Vector3, m: THREE.Material, ragged = 0) => {
+      const c = new Cloth({ nx, ny, rest: at, material: m, wind: 0.5, damping: 0.965, ragged });
+      const pins = Array.from({ length: nx }, (_, i) => hips.worldToLocal(at(i / (nx - 1), 0)));
+      this.root.add(c.mesh); this.cloth.push({ c, pins, bone: hips });
+    };
+    add(9, 8, (u, k) => { const a = (u - 0.5) * 1.75, r = 0.255 + k * 0.03; return new THREE.Vector3(Math.sin(a) * r * S, (1.03 - k * 0.52) * S, Math.cos(a) * r * S * 1.02); }, linen);
+    add(4, 6, (u, k) => new THREE.Vector3((-0.255 - k * 0.01) * S, (1.0 - k * 0.3) * S, (0.02 + (u - 0.5) * 0.13) * S), towel);
+  }
+
+  private updateCloth(dt: number) {
+    if (!this.cloth.length) return;
+    const B = this.bones, S = RIG_SCALE, balls: { x: number; y: number; z: number; r: number }[] = [];
+    const push = (p: THREE.Vector3, r: number) => balls.push({ x: p.x, y: p.y, z: p.z, r: r * S });
+    const p = new THREE.Vector3(), q = new THREE.Vector3();
+    push(p.setFromMatrixPosition(B.Hips!.matrixWorld), 0.235);
+    for (const s of ['Left', 'Right']) {
+      const a = p.setFromMatrixPosition(B[`${s}UpLeg`]!.matrixWorld).clone(), b = q.setFromMatrixPosition(B[`${s}Leg`]!.matrixWorld).clone(), c = new THREE.Vector3().setFromMatrixPosition(B[`${s}Foot`]!.matrixWorld);
+      push(a.clone().lerp(b, 0.35), 0.15); push(a.clone().lerp(b, 0.75), 0.135); push(b.clone(), 0.125); push(b.lerp(c, 0.4), 0.11);
+    }
+    for (const k of this.cloth) {
+      k.pins.forEach((l, i) => k.c.setPin(i, 0, p.copy(l).applyMatrix4(k.bone.matrixWorld)));
+      k.c.balls.length = 0; k.c.balls.push(...balls); k.c.update(dt);
+    }
+  }
+
+  // Takes hold of a potato the game has already caught: it travels from where it stood into his hand.
+  grip(obj: THREE.Object3D) {
+    obj.updateWorldMatrix(true, false); this.handR.updateWorldMatrix(true, false);
+    const from = this.handR.worldToLocal(obj.getWorldPosition(new THREE.Vector3()));
+    this.handR.add(obj); obj.position.copy(from); obj.rotation.set(0, Math.PI, 0);
+    this.carried = { obj, from, t: 0 };
   }
 
   private play(name: string, fade = 0.2, timeScale = 1) {
@@ -205,7 +265,7 @@ export class Chef {
       case 'grab': clip = 'carry'; lean = 0.3; browA = 0.6; break;
       case 'lift': clip = 'carry'; bob = Math.abs(Math.sin(t * 6)) * 0.1; browA = -0.2; break;
       case 'angry': clip = 'chop'; ts = 2.4; bob = Math.abs(Math.sin(t * 12)) * 0.22; wob = Math.sin(t * 24) * 0.06; browA = 0.8;
-        if (Math.sin(t * 12) > 0.95) this.onStep?.(); break;
+        if (Math.sin(t * 12) > 0.95) this.step(); break;
       case 'victory': clip = 'wave'; ts = 1.4; bob = Math.abs(Math.sin(t * 6)) * 0.18; browA = -0.3; break;
       case 'stunned': ts = 0.4; wob = Math.sin(t * 8) * 0.12; break;
     }
@@ -215,25 +275,39 @@ export class Chef {
     const cur = r.current;
     if (cur && (clip === 'walk' || clip === 'run')) {
       const k = (cur.time / cur.getClip().duration) % 1;
-      if ((r.lastT < 0.25 && k >= 0.25) || (r.lastT < 0.75 && k >= 0.75)) this.onStep?.();
+      if ((r.lastT < 0.25 && k >= 0.25) || (r.lastT < 0.75 && k >= 0.75)) this.step();
       r.lastT = k;
     }
-    r.model.position.y = bob;
-    r.model.rotation.z = wob;
-    r.model.rotation.x = damp(r.model.rotation.x, lean, 8, dt);
+    const ik = this.ik!, g = this.goals;
+    if (this.carried && this.carried.obj.parent !== this.handR) this.carried = null;    // thrown in the pot
+    g.look = this.pose === 'stunned' ? null : this.look; g.touch = this.pose === 'walk' ? this.touch : null; g.place = this.pose === 'place';
+    g.grab = this.pose === 'grab' ? this.look : null;
+    g.hold = this.carried ? this.carried.obj.getWorldPosition(this.held).add(HOLD) : null;
+    this.root.updateWorldMatrix(true, false);
+    const drop = ik.body(this.ground, g, dt);
+    r.model.position.y = bob + drop;
+    r.model.rotation.z = wob + (this.ground ? ik.susp.roll : 0);
+    // With IK the bend comes from the spine, so the whole body no longer tips over like a plank.
+    r.model.rotation.x = damp(r.model.rotation.x, g.grab || g.place ? 0 : lean, 8, dt) + (this.ground ? ik.susp.pitch * 0.12 : 0);
     this.brows.forEach((b, i) => (b.rotation.z = (i === 0 ? -1 : 1) * browA));
     // handR follows the hand bone but stays unscaled, so whatever it holds keeps its size.
     r.model.updateMatrixWorld(true);
+    ik.solve(this.ground, g, dt, this.pose === 'walk' ? this.chase : 0);
+    this.updateCloth(dt);
     const w = r.hand.getWorldPosition(new THREE.Vector3());
     this.root.worldToLocal(w);
     this.handR.position.set(w.x, w.y + 0.55, w.z + 0.25);
+    const c = this.carried;
+    if (c && c.t < 1) { c.t = Math.min(1, c.t + dt / 0.28); const e = c.t * c.t * (3 - 2 * c.t); c.obj.position.copy(c.from).lerp(GRIP, e); }
   }
+  private held = new THREE.Vector3();
 
   faceTowards(x: number, z: number) { this.facing = Math.atan2(x - this.root.position.x, z - this.root.position.z); }
 
   update(dt: number) {
     this.t += dt;
     const t = this.t;
+    if (!this.rig && this.carried) this.carried.obj.position.copy(GRIP);
     this.root.rotation.y = angleLerp(this.root.rotation.y, this.facing, 1 - Math.exp(-9 * dt));
     if (this.rig) { this.updateRig(dt); return; }
     let legA = 0, armL = 0.15, armR = 0.15, armXL = 0, armXR = 0, bob = 0, bend = 0, wob = 0, headTilt = 0, browA = 0.35;
@@ -247,7 +321,7 @@ export class Chef {
         wob = Math.sin(this.phase) * 0.07 * s;
         bend = 0.12 * s;
         const side = Math.sign(Math.sin(this.phase));
-        if (side !== this.stepSide && s > 0.2) { this.stepSide = side; this.onStep?.(); }
+        if (side !== this.stepSide && s > 0.2) { this.stepSide = side; this.step(); }
         if (this.speed01 < 0.05) this.pose = 'idle';
         break;
       }
@@ -263,7 +337,7 @@ export class Chef {
       case 'angry': {
         bob = Math.abs(Math.sin(t * 12)) * 0.25; armXL = armXR = -2.4 + Math.sin(t * 24) * 0.5; armL = armR = 0.5;
         wob = Math.sin(t * 24) * 0.08; browA = 0.8;
-        if (Math.sin(t * 12) > 0.95) this.onStep?.();
+        if (Math.sin(t * 12) > 0.95) this.step();
         break;
       }
       case 'victory': { bob = Math.abs(Math.sin(t * 6)) * 0.2; armXR = -2.8; armXL = -0.3 + Math.sin(t * 6) * 0.3; browA = -0.3; break; }

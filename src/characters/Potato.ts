@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { POTATO_LOOK, type PotatoState } from '../config/palette';
 import { damp, angleLerp } from '../utils/tween';
 import type { Variant } from '../shared/rules.ts';
+import { surface } from '../graphics/MaterialLibrary';
+import { Limb } from '../animation/CharacterIK';
+import { Suspension, type Ground } from '../physics/GroundingSystem';
+import { TILE_TOP } from '../graphics/NoiseDisplacement';
 
 // The one and only potato. A low-poly lumpy body with a face, tiny limbs and
 // procedural animation (squash and stretch, run cycle, expressions). Its skin changes with each
@@ -59,8 +63,16 @@ export class Potato {
   private mouthSmile: THREE.Mesh;
   private mouthO: THREE.Mesh;
   private crossEyes: THREE.Group[] = [];
-  private arms: THREE.Group[] = [];
-  private legs: THREE.Group[] = [];
+  private arms: Limb[] = [];
+  private legs: Limb[] = [];
+  // Visual-only inputs. The game sets them; none of them can move the potato's real position.
+  ground: Ground | null = null;                 // what the feet and the suspension stand on
+  reach: THREE.Vector3 | null = null;           // world point the right hand goes for (a lever, a key)
+  threat: THREE.Vector3 | null = null;          // world point the eyes keep checking (the chef)
+  onFoot: ((x: number, z: number) => void) | null = null;
+  readonly susp = new Suspension({ track: 0.16, stiffness: 190, damping: 13, lean: 0.006, align: 0.8 });
+  private stepSide = 0; private lastHop = 0; private lastPose: Pose = 'idle'; private reachK = 0;
+  private a = new THREE.Vector3(); private b = new THREE.Vector3(); private c = new THREE.Vector3(); private inv = new THREE.Matrix4();
   readonly radius = 0.42;
 
   state: PotatoState = 'raw';
@@ -84,7 +96,7 @@ export class Potato {
 
   constructor(variant: Variant = 'raw') {
     this.variant = variant;
-    this.skin = new THREE.MeshStandardMaterial({ color: POTATO_LOOK.raw.color, roughness: 0.9, flatShading: true });
+    this.skin = surface(new THREE.MeshStandardMaterial({ color: POTATO_LOOK.raw.color, roughness: 0.9, flatShading: true }), { kind: 'potato', local: true });
     const dark = new THREE.MeshStandardMaterial({ color: 0x5a3a20, roughness: 1, flatShading: true });
     if (MODEL) {
       this.bodyMesh = new THREE.Mesh(MODEL.body, this.skin);
@@ -106,8 +118,8 @@ export class Potato {
     this.root.add(this.body);
 
     // Face (front is +z).
-    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
-    const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.2 });
+    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.06 });
     const face = new THREE.Group();
     face.position.set(0, 0.1, 0.33);
     this.body.add(face);
@@ -134,24 +146,11 @@ export class Potato {
 
     // Tiny limbs.
     const limb = new THREE.MeshStandardMaterial({ color: 0x4a3020, roughness: 0.9 });
-    for (const s of [-1, 1]) {
-      const arm = new THREE.Group();
-      arm.position.set(s * 0.4, 0.82, 0);
-      const a = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.28, 6), limb);
-      a.position.y = -0.14;
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), limb);
-      hand.position.y = -0.3;
-      arm.add(a, hand);
-      arm.rotation.z = s * 0.5;
-      this.arms.push(arm); this.root.add(arm);
-      const leg = new THREE.Group();
-      leg.position.set(s * 0.16, 0.32, 0);
-      const l = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.24, 6), limb);
-      l.position.y = -0.12;
-      const foot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), limb);
-      foot.scale.set(1, 0.6, 1.5); foot.position.set(0, -0.26, 0.04);
-      leg.add(l, foot);
-      this.legs.push(leg); this.root.add(leg);
+    for (let i = 0; i < 2; i++) {
+      this.arms.push(new Limb(0.16, 0.16, 0.03, limb, new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), limb)));
+      const foot = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6).scale(1, 0.6, 1.5).translate(0, 0, 0.04), limb);
+      this.legs.push(new Limb(0.15, 0.15, 0.04, limb, foot));
+      this.root.add(this.arms[i].group, this.legs[i].group);
     }
     this.buildVariant(variant, dark);
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true; });
@@ -330,17 +329,24 @@ export class Potato {
     this.lastFacing = this.facing;
     this.turnCool -= dt;
     if (turn > 0.9 && this.turnCool <= 0 && this.speed01 > 0.3) { this.sqV += 3; this.turnCool = 0.35; }
+    // Landing, dash start and dash stop each load the spring.
+    if (this.lastHop > 0.12 && this.hop <= 0.02) { this.sqV += 3.2; this.susp.impact(0.7); }
+    if (this.pose !== this.lastPose) { if (this.pose === 'dash') this.susp.jolt(-3.5); if (this.lastPose === 'dash') { this.sqV += 2.4; this.susp.jolt(3); } this.lastPose = this.pose; }
+    this.lastHop = this.hop;
+    // Suspension: terrain height, slope and inertia, applied to the visible parts only.
+    this.root.updateWorldMatrix(true, false);
+    const w = this.a.setFromMatrixPosition(this.root.matrixWorld), wy = w.y;
+    const standing = !!this.ground && !['held', 'flat', 'faint'].includes(this.pose) && this.hop < 0.05;
+    if (standing) this.susp.update(this.ground!, w.x, wy, w.z, this.root.rotation.y, dt);
+    const sus = standing ? this.susp : { y: 0, pitch: 0, roll: 0, compress: 0 };
+    sy *= 1 - THREE.MathUtils.clamp(sus.compress, -0.12, 0.12) * 0.9;
     sy *= 1 - this.sq; sx *= 1 + this.sq * 0.5;
     this.body.scale.set(sx, sy, sx);
-    this.body.position.y = 0.78 * sy + bob + this.hop;
-    this.body.rotation.x = lean;
-    this.body.rotation.z = damp(this.body.rotation.z, roll, 6, dt);
-    this.arms[0].rotation.z = -armL; this.arms[1].rotation.z = armR;
-    this.arms.forEach((a) => { a.rotation.x = armX; a.position.y = 0.82 * sy + bob + this.hop; });
-    this.legs[0].rotation.x = legA; this.legs[1].rotation.x = -legA;
-    this.legs.forEach((l) => (l.position.y = 0.32 + this.hop + Math.max(0, bob - 0.05)));
-    const visibleLimbs = this.pose !== 'flat';
-    this.legs.forEach((l) => (l.visible = visibleLimbs));
+    const lift = bob + this.hop + sus.y;
+    this.body.position.y = 0.78 * sy + lift;
+    this.body.rotation.x = lean + sus.pitch;
+    this.body.rotation.z = damp(this.body.rotation.z, roll + sus.roll, 9, dt);
+    this.limbs(sx, sy, lift, armL, armR, armX, legA, standing, wy, dt);
 
     // Blinking and pupils looking around.
     this.blink -= dt;
@@ -351,11 +357,48 @@ export class Potato {
     const m = this.pose === 'run' || this.pose === 'dash' ? 1 + Math.abs(Math.sin(t * 14)) * 0.5 : this.expression === 'scared' ? 1 + Math.sin(t * 30) * 0.12 : 1 + Math.sin(t * 2.6) * 0.06;
     this.mouthSmile.scale.set(1, m, 1);
     if (this.mouthO.visible && this.expression !== 'confused') this.mouthO.scale.y = 1.3 * m;
+    // Eyes: a threat in front of the potato beats idle glances.
+    let lx = this.lookTarget.x, ly = this.lookTarget.y;
+    if (this.threat) { this.c.copy(this.threat).applyMatrix4(this.inv); if (this.c.z > -0.5) { lx = THREE.MathUtils.clamp(this.c.x / Math.max(1, Math.abs(this.c.z)), -1, 1); ly = THREE.MathUtils.clamp((this.c.y - 0.8) / 3, -1, 1); } }
+    this.gaze.x = damp(this.gaze.x, lx, 12, dt); this.gaze.y = damp(this.gaze.y, ly, 12, dt);
     this.pupils.forEach((p, i) => {
       p.visible = !closed && this.expression !== 'dead';
-      p.position.x = (i === 0 ? -0.14 : 0.14) + this.lookTarget.x * 0.04;
-      p.position.y = 0.06 + this.lookTarget.y * 0.035;
+      p.position.x = (i === 0 ? -0.14 : 0.14) + this.gaze.x * 0.04;
+      p.position.y = 0.06 + this.gaze.y * 0.035;
     });
     if (Math.random() < dt * 0.4 && this.pose === 'idle') this.lookAt(Math.random() * 2 - 1, Math.random() * 2 - 1);
   }
+  private gaze = new THREE.Vector2();
+
+  // Arms and legs: the pose gives each hand and foot a goal, the terrain or a reach target corrects it, IK bends the joint.
+  private limbs(sx: number, sy: number, lift: number, armL: number, armR: number, armX: number, legA: number, standing: boolean, wy: number, dt: number) {
+    this.inv.copy(this.root.matrixWorld).invert();
+    this.reachK = damp(this.reachK, this.reach ? 1 : 0, 10, dt);
+    this.arms.forEach((arm, i) => {
+      const s = i === 0 ? -1 : 1, spread = i === 0 ? armL : armR, L = 0.3;
+      this.a.set(s * 0.4 * Math.min(1.25, sx), 0.82 * sy + lift, 0).applyAxisAngle(X, this.body.rotation.x * 0.5);
+      this.b.set(s * Math.sin(spread) * L, -Math.cos(spread) * L, 0).applyAxisAngle(X, armX).add(this.a);
+      if (i === 1 && this.reach) this.reachAt.copy(this.reach).applyMatrix4(this.inv);
+      if (i === 1 && this.reachK > 0.01) this.b.lerp(this.reachAt, this.reachK);
+      arm.set(this.a, this.b, this.c.set(s * 0.6, -0.2, -1));
+    });
+    const running = this.pose === 'run' || this.pose === 'carry' || this.pose === 'dash';
+    this.legs.forEach((leg, i) => {
+      const s = i === 0 ? -1 : 1, sw = i === 0 ? legA : -legA;
+      this.a.set(s * 0.16, 0.34 + this.hop + Math.max(0, lift - this.hop - 0.05) + Math.min(0, lift), 0);
+      this.b.set(s * 0.17, this.a.y - 0.26 * Math.cos(sw), -Math.sin(sw) * 0.28);
+      if (standing) {
+        // Ray straight down under this foot; the swinging foot is lifted, the planted one sits on what it finds.
+        this.c.copy(this.b).applyMatrix4(this.root.matrixWorld);
+        const swing = running ? Math.max(0, Math.cos(this.phase) * s) * Math.min(1, Math.abs(legA) + 0.4) : 0;
+        this.b.y = THREE.MathUtils.clamp(this.ground!.cast(this.c.x, this.c.z, wy + 0.5).y - TILE_TOP - wy, -0.12, 0.3) + 0.075 + swing * 0.13;
+      }
+      leg.set(this.a, this.b, this.c.set(s * 0.15, 0, 1));
+      leg.group.visible = this.pose !== 'flat';
+    });
+    const side = Math.sign(Math.sin(this.phase));
+    if (running && standing && side !== this.stepSide && this.speed01 > 0.2) { this.stepSide = side; this.a.setFromMatrixPosition(this.root.matrixWorld); this.onFoot?.(this.a.x, this.a.z); }
+  }
+  private reachAt = new THREE.Vector3();
 }
+const X = new THREE.Vector3(1, 0, 0);

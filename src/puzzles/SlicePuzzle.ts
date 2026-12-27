@@ -4,6 +4,7 @@ import { prop, riddleStone, floatingSymbol, bobSprites } from './common';
 import { mat, box, cyl, mesh, glow } from '../levels/Kit';
 import { FX, type Emitter } from '../systems/Particles';
 import { ease, damp, clamp } from '../utils/tween';
+import { cloneMat } from '../graphics/MaterialLibrary';
 import type { LoopHandle } from '../audio/AudioManager';
 
 // Room 5 — One Slice. Stand on the slab so the blade divides you into two EQUAL halves.
@@ -153,7 +154,7 @@ export class SlicePuzzle implements IPuzzle {
     const halves: { g: THREE.Group; plane: THREE.Plane; side: number }[] = [];
     for (const side of [-1, 1]) {
       const plane = new THREE.Plane(new THREE.Vector3(side, 0, 0), -side * cut);
-      const m = (p.skin.clone() as THREE.MeshStandardMaterial);
+      const m = cloneMat(p.skin);
       m.clippingPlanes = [plane]; m.side = THREE.DoubleSide;
       const g = new THREE.Group();
       const body = new THREE.Mesh(src.geometry, m);

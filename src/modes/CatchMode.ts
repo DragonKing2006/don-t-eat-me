@@ -13,6 +13,8 @@ import { lever } from '../puzzles/common';
 import { DashAbility, TrapAbility } from '../abilities/Abilities';
 import { ChefAI } from '../controllers/ChefAI';
 import { PAL } from '../config/palette';
+import { Q } from '../graphics/QualityManager';
+import { SceneFX } from '../graphics/SceneFX';
 import type { LoopHandle } from '../audio/AudioManager';
 
 // CATCH THE POTATO — local multiplayer (or vs. the AI chef) in a dungeon kitchen arena.
@@ -63,25 +65,26 @@ export class CatchMode implements GameMode {
   wins = { 1: 0, 2: 0 };
   round = 0;
 
-  constructor(private ctx: ModeCtx, readonly vsAI: boolean, quality: 'high' | 'low') {
+  constructor(private ctx: ModeCtx, readonly vsAI: boolean) {
     this.cam = new CameraController(innerWidth / innerHeight);
     this.cam.shakeEnabled = ctx.settings.data.shake;
     this.scene.background = new THREE.Color(0x1a120c);
     this.scene.fog = new THREE.Fog(0x1a120c, 26, 50);
-    this.particles.quality = quality === 'low' ? 0.45 : 1;
     this.scene.add(this.particles.group, this.potato.root, this.chef.root, this.dynamic);
 
     this.scene.add(new THREE.AmbientLight(0x6a4a30, 1.0));
     this.scene.add(new THREE.HemisphereLight(0xffd9a8, 0x1a0e08, 0.55));
     const key = new THREE.DirectionalLight(0xffe0b0, 0.8);
     key.position.set(6, 20, 10);
-    key.castShadow = quality === 'high';
-    key.shadow.mapSize.set(2048, 2048);
+    key.castShadow = Q.p.shadow > 0;
+    key.shadow.mapSize.setScalar(Q.p.shadow || 1024);
     Object.assign(key.shadow.camera, { left: -17, right: 17, top: 14, bottom: -14, near: 1, far: 50 });
     key.shadow.bias = -0.0008; key.shadow.normalBias = 0.03;
     this.scene.add(key);
 
-    this.buildArena(quality);
+    this.fx = new SceneFX(this.scene, { mood: 'arena', world: this.world, particles: this.particles, audio: ctx.audio, sun: key });
+    this.buildArena();
+    this.dress();
     if (vsAI) {
       this.ai = new ChefAI(this.world, B,
         [{ x: -3, z: -7.5 }, { x: 6, z: -7.5 }, { x: 11.5, z: -5 }, { x: 11.5, z: 5 }, { x: 4, z: 7.5 }, { x: -6, z: 2.5 }, { x: -12.5, z: -2 }, { x: -11, z: -7 }],
@@ -94,13 +97,30 @@ export class CatchMode implements GameMode {
     this.startRound();
   }
 
+  readonly fx: SceneFX;
+  private knob = new THREE.Vector3(SWITCH.x - 0.4, 1.5, SWITCH.y);
+
+  // Fog lights, wet kitchen tiles, wall clutter, crockery to smash, hanging cloths.
+  private dress() {
+    const fx = this.fx, avoid = [{ x: SWITCH.x, z: SWITCH.y, r: 1.9 }, { x: EXIT.x, z: -8.3, r: 2.4 }, { x: -12.3, z: 5, r: 1.2 }];
+    this.torches.forEach((t) => fx.light(t.flame, 0xffa45c, 20)); fx.light(this.fireLight.position, 0xff7a2c, 20);
+    fx.track(this.potato, 'potato'); fx.track(this.chef, 'chef'); fx.watch(this.exit); fx.hang(this.scene);
+    const e = (x: number, z: number, nx: number, nz: number, len: number) => ({ x, z, nx, nz, len });
+    fx.scatter([e(-12, -9.5, 0, 1, 3.6), e(4, -9.5, 0, 1, 19), e(0, 9.5, 0, -1, 27), e(-13.5, 0, 1, 0, 18), e(13.5, -5.5, -1, 0, 7), e(13.5, 5.5, -1, 0, 7)], 77, avoid);
+    // Mop water on the tiled ends of the kitchen, out of the way of the switch and the exit.
+    fx.addWater([{ x: -12, z: 0, w: 3.8, d: 19 }, { x: 12, z: 0, w: 3.8, d: 19 }, { x: 0, z: -8, w: 20, d: 3.8 }, { x: 0, z: 8, w: 20, d: 3.8 }], avoid, 0x2a2620);
+    for (const [t, x, z, s] of [['pot', -13, -9, 1], ['pot', -12.4, -9.1, 0.8], ['crate', 13, -4.4, 0.9], ['pot', 13, 3.4, 0.9], ['pot', 10.2, 9.1, 1], ['crate', -9.4, 9, 0.9], ['pot', 1.4, 9.1, 0.8], ['plate', 7.4, -9, 1.1], ['plate', 7.9, -9.1, 1], ['pot', -13.1, 2.2, 0.9]] as const) fx.prop(t, x, z, s, x);
+    for (const [x, col] of [[11, 0xe8a040], [7.3, 0xd04a30]] as const) fx.curtain(x, 3.5, -9.35, 0, 1.3, 1.7, col);
+    fx.curtain(-13.35, 3.4, -5.6, Math.PI / 2, 1.3, 1.6, 0xd04a30); fx.curtain(-13.1, 3.3, -9.1, Math.PI / 4, 1.4, 1.3, 0, 'web'); fx.curtain(13.1, 3.3, -9.1, Math.PI * 0.75, 1.4, 1.3, 0, 'web');
+  }
+
   names() {
     if (this.vsAI) return { potato: 'YOU', chef: 'CHEF AI' };
     return this.potatoPlayer === 1 ? { potato: 'PLAYER 1', chef: 'PLAYER 2' } : { potato: 'PLAYER 2', chef: 'PLAYER 1' };
   }
 
   // ---------- arena ----------
-  private buildArena(quality: 'high' | 'low') {
+  private buildArena() {
     const a = this.ctx.assets, W = this.world, s = this.scene;
     const b = new Batch(a);
     for (let x = -12; x <= 12; x += 4) for (let z = -8; z <= 8; z += 4) {
@@ -207,7 +227,7 @@ export class CatchMode implements GameMode {
     for (const [x, z, r] of [[SWITCH.x, SWITCH.y, 1.7], [EXIT.x, -8.3, 2.3]] as const) {
       W.circle(x, z, r, { potato: false, chef: true });
       const ring = mesh(new THREE.RingGeometry(r - 0.12, r, 40), glow(PAL.cyan, 0.55), false);
-      ring.rotation.x = -Math.PI / 2; ring.position.set(x, 0.04, z);
+      ring.rotation.x = -Math.PI / 2; ring.position.set(x, 0.08, z);
       s.add(ring); this.wardRings.push(ring);
     }
 
@@ -220,7 +240,6 @@ export class CatchMode implements GameMode {
       l.position.copy(t.flame); s.add(l);
       this.torchLights.push(l);
     });
-    void quality;
   }
   private fireLight!: THREE.PointLight;
   private torchLights: THREE.PointLight[] = [];
@@ -228,7 +247,7 @@ export class CatchMode implements GameMode {
   // ---------- rounds ----------
   startRound() {
     this.round++;
-    this.tw.clear();
+    this.tw.clear(); this.potato.reach = null; this.fx.restore(); this.fx.dofTarget = null; this.fx.threat = 0;
     this.dynamic.clear();
     this.phase = 'countdown';
     this.time = ROUND_TIME; this.lastSec = ROUND_TIME; this.chefNear = false;
@@ -284,7 +303,9 @@ export class CatchMode implements GameMode {
 
     if (this.focus) { this.cam.target.copy(this.focus); this.cam.height = 9; this.cam.back = 7.5; }
     else this.cam.frame(this.potato.position, this.chef.position);
-    this.cam.update(dt);
+    const near = Math.max(0, 1 - this.potato.position.distanceTo(this.chef.position) / 6);
+    this.cam.chase = this.phase === 'play' ? near * 0.7 : 0; this.chef.chase = near;
+    this.cam.update(dt); this.fx.update(dt, this.cam.target);
     this.wardRings.forEach((r, i) => (r.rotation.z = this.t * (i ? 0.3 : -0.4)));
     this.torchLights.forEach((l, i) => (l.intensity = 22 * (0.85 + 0.12 * Math.sin(this.t * 12 + i * 2) * Math.sin(this.t * 7 + i))));
     this.fireLight.intensity = 18 * (0.85 + 0.15 * Math.sin(this.t * 15));
@@ -363,6 +384,7 @@ export class CatchMode implements GameMode {
     // Trap, capture, escape.
     if (this.trap.check(p.x, p.z, a, this.particles)) {
       this.stun = this.trap.stunTime;
+      this.fx.impact(p.x, 0.3, p.z, 20); this.fx.zap(new THREE.Vector3(p.x - 0.55, 0.3, p.z), new THREE.Vector3(p.x + 0.55, 0.35, p.z), 0xffd485, 8);
       this.pv.set(0, 0, 0);
       this.potato.setExpression('shock');
       a.play('squeakScared');
@@ -414,6 +436,10 @@ export class CatchMode implements GameMode {
     a.play('switch', { pos: { x: SWITCH.x, y: 1, z: SWITCH.y } });
     this.tw.to(0.3, (k) => (this.leverPivot.rotation.x = -0.65 + k * 1.3), ease.back);
     this.particles.emit(FX.sparkle(SWITCH.x, 1.5, SWITCH.y, [PAL.cyan, 0xffffff], 40));
+    // The switch discharges into the locked doors.
+    this.potato.reach = this.knob; void this.tw.wait(0.45).then(() => { this.potato.reach = null; });
+    this.fx.zap(this.knob, new THREE.Vector3(SWITCH.x - 0.4, 3.4, SWITCH.y - 1.2), PAL.cyan, 16);
+    for (const s of [-1.9, 1.9]) this.fx.zap(new THREE.Vector3(EXIT.x + s, 4, B.minZ + 0.8), new THREE.Vector3(EXIT.x + s * 0.2, 0.6, B.minZ + 0.6), PAL.cyan, 16);
     this.exit.open();
     this.wardRings.forEach((r) => ((r.material as THREE.MeshBasicMaterial).color.setHex(0xffd485)));
     this.ctx.ui.mpExit(true);
@@ -434,12 +460,13 @@ export class CatchMode implements GameMode {
     if (why === 'CAUGHT!') {
       this.ctx.slowmo(0.3, 0.9);
       this.focus = new THREE.Vector3((p.position.x + c.position.x) / 2, 0.5, (p.position.z + c.position.z) / 2);
+      this.fx.dofTarget = this.focus;
       c.faceTowards(p.position.x, p.position.z);
       c.pose = 'grab';
       a.play('grunt', { pos: { x: c.position.x, y: 2, z: c.position.z } });
       await this.tw.wait(0.35);
-      c.handR.add(p.root);
-      p.root.position.set(0, -0.7, 0.1); p.root.rotation.set(0, Math.PI, 0); p.facing = Math.PI;
+      c.grip(p.root); p.facing = Math.PI;
+      this.fx.impact(c.position.x, 0.6, c.position.z, 14); this.fx.burst(c.position.x, c.position.z, 2.4);
       p.pose = 'held';
       c.pose = 'lift';
       a.play('capture'); a.play('clang', { pos: { x: c.position.x, y: 2, z: c.position.z } });
@@ -515,6 +542,7 @@ export class CatchMode implements GameMode {
     this.loops.forEach((l) => l.stop());
     this.particles.clear();
     this.ctx.audio.startAmbience(null);
+    this.fx.dispose();
     disposeTree(this.scene);
   }
 }

@@ -1,15 +1,12 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Assets } from './Assets';
 import { Input } from './Input';
 import { SettingsManager } from './Settings';
 import { AudioManager } from '../audio/AudioManager';
 import { UI } from '../ui/UI';
 import { MenuScene } from '../ui/MenuScene';
-import { PARTICLE_SCALE, loadParticleAtlas } from '../systems/Particles';
+import { GraphicsManager } from '../graphics/GraphicsManager';
+import { loadParticleAtlas } from '../systems/Particles';
 import { EscapeMode } from '../modes/EscapeMode';
 import { CatchMode } from '../modes/CatchMode';
 import { OnlineMode } from '../modes/OnlineMode';
@@ -26,10 +23,9 @@ type State = 'loading' | 'splash' | 'menu' | 'playing' | 'paused' | 'result' | '
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class Game {
-  private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer | null = null;
-  private renderPass: RenderPass | null = null;
   private settings = new SettingsManager();
+  private gfx: GraphicsManager;
+  private renderer: THREE.WebGLRenderer;
   private input = new Input();
   private audio = new AudioManager(this.settings.data);
   private ui = new UI(this.audio, this.settings);
@@ -46,26 +42,10 @@ export class Game {
   private ctx: ModeCtx;
 
   constructor(host: HTMLElement) {
-    const quality = this.settings.data.quality;
-    this.renderer = new THREE.WebGLRenderer({ antialias: quality === 'high', powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio, 1.5) : 1);
-    this.renderer.shadowMap.enabled = quality === 'high';
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.localClippingEnabled = true; // the One Slice halves use clipping planes
-    host.appendChild(this.renderer.domElement);
+    this.gfx = new GraphicsManager(host, this.settings);
+    this.renderer = this.gfx.renderer;
     this.renderer.domElement.tabIndex = 0;
     this.renderer.domElement.setAttribute('aria-label', 'DUNGEON BREAK game view');
-
-    if (quality === 'high') {
-      this.composer = new EffectComposer(this.renderer);
-      this.renderPass = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera());
-      this.composer.addPass(this.renderPass);
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.45, 0.5, 0.82));
-      this.composer.addPass(new OutputPass());
-    }
 
     this.ctx = {
       assets: this.assets, audio: this.audio, input: this.input, ui: this.ui, settings: this.settings,
@@ -100,7 +80,8 @@ export class Game {
     usePotatoModel(this.assets.has('potato_model') ? this.assets.clone('potato_model') : null);
     useChefModel(this.assets.has('chef_model') ? { make: () => this.assets.skinned('chef_model'), clips: this.assets.clips.get('chef_model') ?? [] } : null);
     this.ui.setLoad(1, 'Lighting the torches...');
-    this.menuScene = new MenuScene(this.assets, this.aspect, this.settings.data.quality);
+    this.menuScene = new MenuScene(this.assets, this.aspect);
+    await this.warm(this.menuScene);
     await wait(250);
     this.state = 'splash';
     this.ui.show('splash');
@@ -121,14 +102,12 @@ export class Game {
 
   private resize() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.setSize(w, h);
-    this.composer?.setSize(w, h);
+    this.gfx.resize();
     for (const m of [this.mode, this.menuScene]) {
       if (!m) continue;
       m.cam.camera.aspect = w / Math.max(1, h);
       m.cam.camera.updateProjectionMatrix();
     }
-    PARTICLE_SCALE.value = h * this.renderer.getPixelRatio() * 0.85;
   }
 
   // ---------- menu actions ----------
@@ -213,7 +192,7 @@ export class Game {
       this.disposeMode();
       this.ui.show(null);
       this.modeKind = { kind: 'online' };
-      this.mode = new OnlineMode(this.ctx, this.net!, this.settings.data.quality, first);
+      this.mode = new OnlineMode(this.ctx, this.net!, first);
       this.mode.cam.shakeEnabled = this.settings.data.shake;
       this.resize();
       this.state = 'playing';
@@ -242,8 +221,16 @@ export class Game {
     this.ui.fade(true);
     await wait(460);
     work();
+    await this.warm(this.mode ?? this.menuScene);
     await wait(60);
     this.ui.fade(false);
+  }
+
+  private loading = false;
+  private async warm(view: GameMode | null) {
+    if (!view) return;
+    this.loading = true;
+    try { await this.gfx.warm(view.scene, view.cam.camera); } finally { this.loading = false; this.last = performance.now(); }
   }
 
   private disposeMode() {
@@ -262,8 +249,7 @@ export class Game {
       this.timeScale = 1; this.slowLeft = 0;
       if (this.audio.music) this.audio.music.intensity = 0;
       this.modeKind = kind;
-      const q = this.settings.data.quality;
-      this.mode = kind.kind === 'catch' ? new CatchMode(this.ctx, kind.vsAI, q) : kind.kind === 'horror' ? new HorrorMode(this.ctx, q) : new EscapeMode(this.ctx, q);
+      this.mode = kind.kind === 'catch' ? new CatchMode(this.ctx, kind.vsAI) : kind.kind === 'horror' ? new HorrorMode(this.ctx) : new EscapeMode(this.ctx);
       this.mode.cam.shakeEnabled = this.settings.data.shake;
       this.resize();
       this.state = 'playing';
@@ -334,13 +320,15 @@ export class Game {
   // ---------- loop ----------
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
-    const real = Math.min(0.05, (now - this.last) / 1000);
+    const gap = (now - this.last) / 1000, real = Math.min(0.05, gap);
     this.last = now;
     this.tick(real);
+    if (gap < 0.5) this.gfx.pace(gap);      // longer gaps are a hidden tab or a loading hitch, not a slow GPU
   };
 
   // One simulation + render step. Public so dev play-tests can step frames deterministically.
   tick(real: number) {
+    if (this.loading) return;
     const input = this.input;
 
     if (this.slowLeft > 0) { this.slowLeft -= real; if (this.slowLeft <= 0) this.timeScale = 1; }
@@ -367,12 +355,6 @@ export class Game {
     this.audio.update(real);
     input.endFrame();
     if (!view) { this.renderer.setClearColor(0x0a0a12); this.renderer.clear(); return; }
-    if (this.composer && this.renderPass) {
-      this.renderPass.scene = view.scene;
-      this.renderPass.camera = view.cam.camera;
-      this.composer.render(real);
-    } else {
-      this.renderer.render(view.scene, view.cam.camera);
-    }
+    this.gfx.render(view.scene, view.cam.camera, view.fx, this.state === 'paused' ? 0 : real);
   }
 }

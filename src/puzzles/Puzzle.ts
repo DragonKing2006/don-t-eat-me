@@ -10,6 +10,7 @@ import type { Chef } from '../characters/Chef';
 import type { CameraController } from '../systems/CameraController';
 import type { Input } from '../core/Input';
 import type { Tweens } from '../utils/tween';
+import type { SceneFX } from '../graphics/SceneFX';
 import type { UI } from '../ui/UI';
 
 // Something the potato can stand next to. Examining is always free;
@@ -41,6 +42,7 @@ export interface PuzzleEnv {
   input: Input;
   tw: Tweens;
   ui: UI;
+  readonly fx: SceneFX;      // visual effects only
   wait(sec: number): Promise<void>;
   moveTo(x: number, z: number, speed?: number): Promise<void>;
   focus(x: number, z: number, height?: number): void;

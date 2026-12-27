@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { cloneMat, kindOf, modelMaterial } from '../graphics/MaterialLibrary';
+import { denseGeometry } from '../graphics/NoiseDisplacement';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 // AssetManager: loads the KayKit GLB/GLTF models that ship in public/assets/models.
@@ -79,6 +81,8 @@ export class Assets {
             if (sm.map) sm.map.userData.keep = true;
             if (sm.metalness !== undefined) { sm.metalness = Math.min(sm.metalness, 0.2); sm.roughness = Math.max(sm.roughness, 0.7); }
           });
+          // Dungeon and kitchen pieces get the shared PBR surface; characters bring their own (Potato.ts, Chef.ts).
+          if (!name.endsWith('_model')) m.material = Array.isArray(m.material) ? m.material.map((mt) => modelMaterial(mt, name)) : modelMaterial(m.material, name);
         });
         this.templates.set(name, root);
         this.loaded.push(name);
@@ -129,7 +133,7 @@ export class Assets {
     const c = this.clone(name, true);
     c.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh) { m.material = (m.material as THREE.Material).clone(); (m.material as THREE.Material).userData.keep = false; }
+      if (m.isMesh) { m.material = cloneMat(m.material as THREE.Material); }
     });
     return c;
   }
@@ -166,7 +170,10 @@ export class Batch {
     for (const [name, mats] of this.items) {
       const floor = name.startsWith('floor');
       for (const mesh of this.assets.meshesOf(name)) {
-        const im = new THREE.InstancedMesh(mesh.geometry, mesh.material, mats.length);
+        // Displaced pieces need enough vertices to bend; the dense copy is shared by every instance.
+        const bends = ['floor', 'wall'].includes(kindOf(name).move ?? '');
+        const geo = bends ? denseGeometry(name, mesh.geometry, new THREE.Vector3().setFromMatrixScale(mats[0])) : mesh.geometry;
+        const im = new THREE.InstancedMesh(geo, mesh.material, mats.length);
         mats.forEach((m, i) => im.setMatrixAt(i, tmp.multiplyMatrices(m, mesh.matrixWorld)));
         im.castShadow = !floor;
         im.receiveShadow = true;
@@ -182,12 +189,14 @@ export class Batch {
 export function disposeTree(root: THREE.Object3D) {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
+    (o as THREE.SkinnedMesh).skeleton?.dispose();            // bone texture
+    if ((o as THREE.Light).isLight) (o as THREE.Light).dispose();   // shadow map
     if (m.geometry && !m.geometry.userData.keep) m.geometry.dispose();
     const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
     mats.forEach((mt) => {
       if (mt.userData.keep) return;
-      const tex = (mt as THREE.MeshStandardMaterial).map;
-      if (tex && !tex.userData.keep) tex.dispose();
+      // Free every texture the material owns (colour, normal, roughness, AO, emissive...), once.
+      for (const v of new Set(Object.values(mt))) if ((v as THREE.Texture)?.isTexture && !(v as THREE.Texture).userData.keep) (v as THREE.Texture).dispose();
       mt.dispose();
     });
   });

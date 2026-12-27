@@ -7,6 +7,8 @@ import { Potato } from '../characters/Potato';
 import { Chef } from '../characters/Chef';
 import { torch, type Torch } from '../levels/Kit';
 import type { GameMode } from '../modes/Mode';
+import { Q } from '../graphics/QualityManager';
+import { SceneFX } from '../graphics/SceneFX';
 
 // The living backdrop behind the main menu: a torch-lit corridor, drifting dust,
 // the last potato idling in the foreground and the chef's silhouette at the far end.
@@ -21,9 +23,8 @@ export class MenuScene implements GameMode {
   private t = 0;
   private glance = 3;
 
-  constructor(assets: Assets, aspect: number, quality: 'high' | 'low') {
+  constructor(assets: Assets, aspect: number) {
     this.cam = new CameraController(aspect);
-    this.particles.quality = quality === 'low' ? 0.45 : 1;
     const s = this.scene;
     s.background = new THREE.Color(0x0a0a12);
     s.fog = new THREE.Fog(0x0a0a12, 10, 44);
@@ -54,7 +55,7 @@ export class MenuScene implements GameMode {
         if (this.lights.length < 5) {
           const l = new THREE.PointLight(0xff9a4c, 16, 11, 1.6);
           l.position.copy(t.flame).add(new THREE.Vector3(-side * 0.4, 0, 0));
-          if (quality === 'high' && this.lights.length === 0) { l.castShadow = true; l.shadow.mapSize.set(512, 512); }
+          if (Q.p.shadow && this.lights.length === 0) { l.castShadow = true; l.shadow.mapSize.setScalar(Math.min(1024, Q.p.shadow / 2)); l.shadow.bias = -0.002; l.shadow.normalBias = 0.04; }
           this.lights.push(l); s.add(l);
         }
       }
@@ -74,18 +75,31 @@ export class MenuScene implements GameMode {
     this.chef.faceTowards(2.6, 5.4);
     s.add(this.potato.root, this.chef.root);
 
+    // Atmosphere: a flooded corridor, moving mist, hanging cloth, webs, and a storm behind the far arch.
+    const fx = this.fx = new SceneFX(s, { mood: 'menu', world: null, particles: this.particles, audio: null });
+    this.torches.forEach((t) => fx.light(t.flame, 0xff9a4c, 16)); fx.light(back.position, 0xff6a2a, 46);
+    fx.addWater([{ x: 0, z: -12, w: 8, d: 40 }], [{ x: 1.3, z: 0.6, r: 0.6 }], 0x1c2430, 0.35);
+    fx.scatter([{ x: -4, z: -14, nx: 1, nz: 0, len: 38 }, { x: 4, z: -14, nx: -1, nz: 0, len: 38 }], 5);
+    fx.curtain(-3.85, 3.6, -5.4, Math.PI / 2, 1.5, 2.3, 0xc8382c); fx.curtain(3.85, 3.6, -13, -Math.PI / 2, 1.5, 2.3, 0xc8382c);
+    fx.curtain(3.5, 3.5, -7.6, Math.PI * 0.75, 1.5, 1.4, 0, 'web');
+    fx.prop('pot', -3.3, 0.4, 1.1, 1); fx.prop('rock', 3.3, -2.2, 1.2, 2); fx.prop('crate', -3.1, -7.4, 1.1, 0.4);
+    fx.stormFrom(() => new THREE.Vector3((Math.random() - 0.5) * 3, 5.2, -31));
+    fx.track(this.potato, 'potato'); fx.track(this.chef, 'chef');
+
     this.cam.camera.position.set(2.6, 1.55, 5.4);
     this.cam.camera.lookAt(-0.6, 1.3, -6);
   }
 
+  readonly fx: SceneFX;
+  private eye = new THREE.Vector3(1.3, 1, 0.6);
+
   update(dt: number) {
     this.t += dt;
+    const calm = Q.reducedMotion ? 0.25 : 1;
     const c = this.cam.camera;
-    c.position.set(2.6 + Math.sin(this.t * 0.17) * 0.35, 1.55 + Math.sin(this.t * 0.23) * 0.12, 5.4 + Math.sin(this.t * 0.11) * 0.3);
+    c.position.set(2.6 + Math.sin(this.t * 0.17) * 0.35 * calm, 1.55 + Math.sin(this.t * 0.23) * 0.12 * calm, 5.4 + Math.sin(this.t * 0.11) * 0.3 * calm);
     c.lookAt(-0.6 + Math.sin(this.t * 0.13) * 0.3, 1.3, -6);
     this.lights.forEach((l, i) => (l.intensity = (i === this.lights.length - 1 ? 70 : 16) * (0.85 + Math.sin(this.t * 9 + i * 2.1) * 0.08 + Math.random() * 0.07)));
-    // Dust motes drifting through the torchlight.
-    if (Math.random() < dt * 14) this.particles.emit({ x: (Math.random() - 0.5) * 7, y: 0.3 + Math.random() * 3, z: 2 - Math.random() * 16, count: 1, color: 0xcab8a0, size: [0.03, 0.07], life: [4, 7], speed: [0.03, 0.15], spread: 1, alpha: 0.55, additive: true });
     // Now and then the potato glances back at the chef.
     this.glance -= dt;
     if (this.glance < 0) {
@@ -95,6 +109,8 @@ export class MenuScene implements GameMode {
       this.potato.setExpression(back ? 'shock' : 'scared');
     }
     this.chef.position.x = -1.9 + Math.sin(this.t * 0.25) * 0.5;
+    this.fx.update(dt, this.potato.position);
+    this.chef.look = this.eye;               // the silhouette never takes his eyes off the potato
     this.potato.update(dt);
     this.chef.update(dt);
     this.particles.update(dt);
@@ -102,6 +118,7 @@ export class MenuScene implements GameMode {
 
   dispose() {
     this.particles.clear();
+    this.fx.dispose();
     disposeTree(this.scene);
   }
 }

@@ -8,7 +8,7 @@ import { ONLINE_MAPS } from '../src/shared/maps.ts';
 import * as R from '../src/shared/rules.ts';
 import type { ServerMsg, ClientMsg } from '../src/shared/rules.ts';
 
-const PORT = 8799, URL = `ws://127.0.0.1:${PORT}`;
+const PORT = Number(process.env.TEST_PORT) || 8799, URL = `ws://127.0.0.1:${PORT}`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: unknown[]) => console.log('  ', ...a);
 
@@ -199,10 +199,15 @@ async function main() {
     const drop = chef1.ev('key_dropped')[0];
     // The chef walks off toward a spot no potato stands on (its own spawn or an unused key spot), so it
     // does not mow down potatoes waiting at their spawns; only then do we pick the next potato.
-    const spots = [...chef1.grid.find('c'), ...chef1.grid.find('k')].filter((q) => Math.hypot(q.x - drop.x!, q.z - drop.z!) > 6);
-    const far = spots.sort((p, q) => Math.hypot(q.x - drop.x!, q.z - drop.z!) - Math.hypot(p.x - drop.x!, p.z - drop.z!))[0];
+    // The spot must also be well clear of the route from the dropped key to the exit, or the next carrier
+    // walks into a parked chef and is (correctly) captured by the server.
+    const G1 = chef1.grid, door = G1.exit();
+    const route = bfs(G1, G1.cellAt(drop.x!, drop.z!), G1.cellAt(door.x + door.nx * CELL, door.z + door.nz * CELL), 'potato')!;
+    const clear = (q: { x: number; z: number }) => Math.min(...route.map((c) => Math.hypot(G1.x(c.c) - q.x, G1.z(c.r) - q.z)));
+    const far = [...G1.find('c'), ...G1.find('k')].sort((p, q) => clear(q) - clear(p))[0];
+    assert.ok(clear(far) > 3 * R.CATCH_R, 'the map has a spot away from the escape route');
     const t0 = Date.now();
-    await chef1.walkTo(far.x, far.z, () => Date.now() - t0 > 6000);
+    await chef1.walkTo(far.x, far.z, () => Date.now() - t0 > 20000);
     await sleep(600);
     const caught = new Set(chef1.ev('captured').map((e) => e.id));
     const other = pots.filter((p) => !caught.has(p.id) && p !== cheat && p.snap!.p.some((e) => e[0] === p.id))

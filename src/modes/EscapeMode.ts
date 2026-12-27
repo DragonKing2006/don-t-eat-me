@@ -18,6 +18,9 @@ import { FryPuzzle } from '../puzzles/FryPuzzle';
 import { SlicePuzzle } from '../puzzles/SlicePuzzle';
 import { FinalPuzzle } from '../puzzles/FinalPuzzle';
 import { disposeTree } from '../core/Assets';
+import { Q } from '../graphics/QualityManager';
+import { SceneFX } from '../graphics/SceneFX';
+import { HALF_D, HALF_W } from '../levels/RoomBuilder';
 
 // ESCAPE THE DUNGEON — single player.
 // Owns the shared countdown, the ONE-ACTION-PER-ROOM rule (enforced here, centrally, so no puzzle
@@ -48,6 +51,7 @@ export class EscapeMode implements GameMode {
   private potato = new Potato();
   private chef = new Chef();
   private rooms: Room[] = [];
+  private wallEye = new THREE.Vector3();
   private envs: PuzzleEnv[] = [];
   private phase: Phase = 'intro';
   private current = 0;
@@ -70,19 +74,18 @@ export class EscapeMode implements GameMode {
   private pool: THREE.PointLight[] = [];
   private poolBase: number[] = [];
 
-  constructor(private ctx: ModeCtx, quality: 'high' | 'low') {
+  constructor(private ctx: ModeCtx) {
     this.cam = new CameraController(innerWidth / innerHeight);
     this.cam.height = 11; this.cam.back = 9.5;
     this.scene.background = new THREE.Color(PAL.dark);
     this.scene.fog = new THREE.Fog(PAL.dark, 20, 46);
-    this.particles.quality = quality === 'low' ? 0.45 : 1;
     this.scene.add(this.particles.group);
 
     this.ambient = new THREE.AmbientLight(0xffffff, 0.8);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x111111, 0.5);
     this.key = new THREE.DirectionalLight(0xffffff, 0.7);
-    this.key.castShadow = quality === 'high';
-    this.key.shadow.mapSize.set(2048, 2048);
+    this.key.castShadow = Q.p.shadow > 0;
+    this.key.shadow.mapSize.setScalar(Q.p.shadow || 1024);
     const sc = this.key.shadow.camera;
     sc.left = -16; sc.right = 16; sc.top = 16; sc.bottom = -16; sc.near = 1; sc.far = 50;
     this.key.shadow.bias = -0.0008;
@@ -106,6 +109,8 @@ export class EscapeMode implements GameMode {
     });
 
     this.scene.add(this.potato.root, this.chef.root);
+    this.fx = new SceneFX(this.scene, { mood: 'prison', world: this.world, particles: this.particles, audio: ctx.audio, sun: this.key });
+    this.dress();
     this.chef.root.visible = false;
     this.chef.onStep = () => this.ctx.audio.play('chefStep', { pos: { x: this.chef.position.x, y: 0.5, z: this.chef.position.z } });
     this.potato.position.set(0, 0, roomZ(0) + 4.4);
@@ -126,12 +131,44 @@ export class EscapeMode implements GameMode {
     void this.intro();
   }
 
+  readonly fx: SceneFX;
+
+  // Per-room atmosphere: fog lights, damp stone, wall clutter, corridor drapes, webs and breakable ornaments.
+  // Clue and interaction spots stay dry and clear.
+  private dress() {
+    const fx = this.fx, avoid: { x: number; z: number; r: number }[] = [], edges: { x: number; z: number; nx: number; nz: number; len: number }[] = [], wet: { x: number; z: number; w: number; d: number }[] = [];
+    this.rooms.forEach((room, i) => {
+      const cz = room.cz, on = () => room.group.visible;
+      for (const it of room.puzzle.interactables) avoid.push({ x: it.x, z: it.z, r: it.inside ? 3.4 : 1.2 });
+      room.torches.forEach((t) => fx.light(t.flame, room.def.theme.torch, room.def.theme.torchI, on));
+      const acc = room.accent; if (acc) fx.light(new THREE.Vector3(acc.x, acc.y, acc.z), acc.color, acc.i * 0.7, on);
+      fx.watch(room.exit); if (room.entrance) fx.watch(room.entrance);
+      const n = cz - HALF_D + 0.5, w = HALF_W - 0.5;
+      edges.push({ x: -5.8, z: n, nx: 0, nz: 1, len: 7.2 }, { x: 5.8, z: n, nx: 0, nz: 1, len: 7.2 }, { x: -w, z: cz, nx: 1, nz: 0, len: 15 }, { x: w, z: cz, nx: -1, nz: 0, len: 15 }, { x: -2, z: cz - 10, nx: 1, nz: 0, len: 4 }, { x: 2, z: cz - 10, nx: -1, nz: 0, len: 4 });
+      // No water in the kitchens and furnaces: there it is part of the riddles.
+      if (i === 0 || i >= 4) wet.push({ x: 0, z: cz, w: 18.8, d: 14.8 });
+      if (i < this.rooms.length - 1) wet.push({ x: 0, z: cz - 10, w: 3.9, d: 3.9 });
+      for (const s of [-1, 1]) {
+        fx.curtain(s * 9.1, 3.7, cz - 7.1, s < 0 ? Math.PI / 4 : Math.PI * 0.75, 1.6, 1.5, 0, 'web');
+        if (i > 0) fx.curtain(s * 1.45, 3.35, cz + HALF_D + 0.95, 0, 0.95, 2.3, room.def.theme.accent);   // torn drapes the potato brushes past
+      }
+      const kitchen = i === 1 || i === 3;
+      for (const [x, z] of [[-9, -7], [9, -7.05], [9, 7], [-9, 7]] as const) if (!avoid.some((a) => Math.hypot(a.x - x, a.z - cz - z) < 1.9)) fx.prop(kitchen ? 'crate' : x * z > 0 ? 'pot' : 'rock', x, cz + z, 0.95, x + z);
+      if (room.portal) { const y = 1.85, z = cz - 10; for (const a of [0.6, 2.4, 4.1]) fx.bolts.arc(new THREE.Vector3(Math.cos(a) * 1.7, y + Math.sin(a) * 1.7, z), new THREE.Vector3(Math.cos(a + 1.5) * 1.7, y + Math.sin(a + 1.5) * 1.7, z), 1.7, { color: PAL.cyan, width: 0.022, light: 4, branches: 1 }, () => on() && this.potato.position.z < cz + 4 && this.potato.position.z > cz - 14); }
+    });
+    fx.scatter(edges, 2024, avoid);
+    fx.addWater(wet, avoid, undefined, 0, [{ x: -6.2, z: roomZ(0) + 3.2, r: 1 }]);   // the puddle under the dripping ceiling
+    fx.ground.addBox(0, roomZ(4) - 2.5, 5.8, 2, 0.35);            // the cutting slab
+    fx.track(this.potato, 'potato'); fx.track(this.chef, 'chef'); fx.hang(this.scene);
+  }
+
   // ---------- PuzzleEnv implementation (one per room) ----------
   private makeEnv(room: Room): PuzzleEnv {
     const self = this;
     return {
       room, scene: this.scene, assets: this.ctx.assets, world: this.world, particles: this.particles, audio: this.ctx.audio,
       potato: this.potato, chef: this.chef, cam: this.cam, input: this.ctx.input, tw: this.tw, ui: this.ctx.ui,
+      get fx() { return self.fx; },
       wait: (s) => this.tw.wait(s),
       moveTo: (x, z, speed) => this.moveTo(x, z, speed),
       focus: (x, z, h = 8) => { self.focusPt = new THREE.Vector3(x, 0.5, z); self.focusH = h; },
@@ -227,7 +264,10 @@ export class EscapeMode implements GameMode {
     const p = this.potato.position;
     if (this.focusPt) { this.cam.target.copy(this.focusPt); this.cam.height = this.focusH; this.cam.back = this.focusH * 0.85; }
     else { this.cam.target.set(p.x, 0.5, p.z - 1.2); this.cam.height = 11; this.cam.back = 9.5; }
+    this.fx.dofTarget = this.focusPt && this.phase !== 'play' ? this.focusPt : null;
+    this.fx.threat = this.time < 30 && this.phase === 'play' ? 0.5 : 0; this.cam.chase = this.fx.threat;
     this.cam.update(dt);
+    this.fx.update(dt, p);
 
     this.fadeWalls(dt);
     this.flicker();
@@ -235,8 +275,6 @@ export class EscapeMode implements GameMode {
     this.key.target.position.set(p.x, 0, p.z);
     this.ctx.audio.setListener({ x: p.x, y: 0, z: p.z });
     this.ctx.audio.update(dt);
-    // Ambient dust motes around the potato.
-    if (Math.random() < dt * 8) this.particles.emit({ x: p.x + (Math.random() - 0.5) * 16, y: 0.5 + Math.random() * 3, z: p.z + (Math.random() - 0.5) * 12, count: 1, color: 0xcab8a0, size: [0.04, 0.08], life: [3, 5], speed: [0.05, 0.2], spread: 1, alpha: 0.5, additive: true });
   }
 
   private control(dt: number, room: Room) {
@@ -320,6 +358,7 @@ export class EscapeMode implements GameMode {
     ui.setAction(0, 1, true);
     this.ctx.audio.play('clang', { vol: 0.5 });
     this.near = null;
+    if (!it.inside) { this.potato.reach = new THREE.Vector3(it.x, 1.1, it.z - 1); void this.tw.wait(1.1).then(() => { this.potato.reach = null; }); }
     void room.puzzle.commit(it, this.envs[this.current]);
   }
 
@@ -339,6 +378,8 @@ export class EscapeMode implements GameMode {
     this.potato.pose = 'idle';
     this.potato.hop = 0;
     this.focusPt = new THREE.Vector3(0, 0.5, room.cz - 6.5); this.focusH = 10;
+    // The spent action discharges into the gate.
+    for (const s of [-2.2, 2.2]) this.fx.zap(new THREE.Vector3(s, 4.2, room.cz - 7.1), new THREE.Vector3(s * 0.35, 0.4, room.cz - 7.4), room.def.theme.accent, 16);
     room.exit.open();
     room.accent = { x: 0, y: 3, z: room.cz - 6.5, color: 0xffd485, i: 34 };
     this.applyLighting(this.current, false);
@@ -421,9 +462,8 @@ export class EscapeMode implements GameMode {
     this.focusPt = new THREE.Vector3(p.x, 0.5, p.z); this.focusH = 8;
     a.play('grunt', { pos: { x: p.x, y: 2, z: p.z } });
     await this.tw.wait(0.35);
-    chef.handR.add(this.potato.root);
-    this.potato.root.position.set(0, -0.7, 0.1);
-    this.potato.root.rotation.set(0, Math.PI, 0);
+    chef.grip(this.potato.root);
+    this.fx.impact(p.x, 0.6, p.z, 14); this.fx.burst(p.x, p.z, 2.4);
     this.potato.facing = Math.PI;
     this.potato.pose = 'held';
     chef.pose = 'lift';
@@ -507,8 +547,8 @@ export class EscapeMode implements GameMode {
     const room = this.rooms[i];
     const th = room.def.theme;
     const k = instant ? 1 : 0;
-    const from = { amb: this.ambient.color.clone(), sky: this.hemi.color.clone(), gr: this.hemi.groundColor.clone(), key: this.key.color.clone(), fog: (this.scene.fog as THREE.Fog).color.clone() };
-    const to = { amb: new THREE.Color(th.ambient), sky: new THREE.Color(th.sky), gr: new THREE.Color(th.ground), key: new THREE.Color(th.key), fog: new THREE.Color(th.fog) };
+    const from = { amb: this.ambient.color.clone(), sky: this.hemi.color.clone(), gr: this.hemi.groundColor.clone(), key: this.key.color.clone(), fog: (this.scene.fog as THREE.Fog).color.clone(), air: this.fx.air.fogColor.clone() };
+    const to = { amb: new THREE.Color(th.ambient), sky: new THREE.Color(th.sky), gr: new THREE.Color(th.ground), key: new THREE.Color(th.key), fog: new THREE.Color(th.fog), air: new THREE.Color(th.sky).lerp(new THREE.Color(0x8890a8), 0.35) };
     const set = (t: number) => {
       this.ambient.color.copy(from.amb).lerp(to.amb, t);
       this.hemi.color.copy(from.sky).lerp(to.sky, t);
@@ -516,6 +556,7 @@ export class EscapeMode implements GameMode {
       this.key.color.copy(from.key).lerp(to.key, t);
       (this.scene.fog as THREE.Fog).color.copy(from.fog).lerp(to.fog, t);
       (this.scene.background as THREE.Color).copy(from.fog).lerp(to.fog, t);
+      this.fx.air.fogColor.copy(from.air).lerp(to.air, t);
     };
     this.ambient.intensity = th.ambientI; this.hemi.intensity = th.hemiI; this.key.intensity = th.keyI;
     if (k === 1) set(1); else this.tw.to(0.9, set);
@@ -543,7 +584,7 @@ export class EscapeMode implements GameMode {
 
   // South walls between the camera and the potato turn see-through.
   private fadeWalls(dt: number) {
-    const p = this.potato.position;
+    const p = this.potato.root.getWorldPosition(this.wallEye);      // world space: a caught potato hangs from the chef's hand
     for (const r of [this.rooms[this.current], this.rooms[this.current + 1]]) {
       if (!r) continue;
       for (const f of r.fadeables) {
@@ -567,6 +608,7 @@ export class EscapeMode implements GameMode {
     this.particles.clear();
     this.ctx.audio.startAmbience(null);
     this.ctx.ui.hideGauge(); this.ctx.ui.hideConfirm(); this.ctx.ui.hideExamine(); this.ctx.ui.prompt(null);
+    this.fx.dispose();
     disposeTree(this.scene);
   }
 }

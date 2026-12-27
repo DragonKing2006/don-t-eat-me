@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surface } from '../graphics/MaterialLibrary';
 import { PAL } from '../config/palette';
 import type { Assets } from '../core/Assets';
 import type { CollisionWorld, Collider } from '../systems/Collision';
@@ -9,7 +10,7 @@ import type { AudioManager } from '../audio/AudioManager';
 // cached materials, primitive helpers, painted symbol plaques, torches, gates and portals.
 
 const matCache = new Map<string, THREE.Material>();
-export function mat(color: number, o: { rough?: number; metal?: number; emissive?: number; ei?: number; flat?: boolean; transparent?: boolean; opacity?: number } = {}) {
+export function mat(color: number, o: { kind?: string; rough?: number; metal?: number; emissive?: number; ei?: number; flat?: boolean; transparent?: boolean; opacity?: number } = {}) {
   const key = JSON.stringify([color, o]);
   let m = matCache.get(key);
   if (!m) {
@@ -17,6 +18,8 @@ export function mat(color: number, o: { rough?: number; metal?: number; emissive
       color, roughness: o.rough ?? 0.85, metalness: o.metal ?? 0, flatShading: o.flat ?? true,
       emissive: o.emissive ?? 0x000000, emissiveIntensity: o.ei ?? 1, transparent: o.transparent ?? false, opacity: o.opacity ?? 1,
     });
+    // Glowing things stay clean; everything else gets a PBR surface (grey reads as stone, brown as wood, metal as metal).
+    if (!o.emissive) surface(m, { kind: o.kind ?? (o.metal ? 'metal' : 'propMix'), local: true });
     m.userData.keep = true;
     matCache.set(key, m);
   }
@@ -52,7 +55,7 @@ export function between(a: THREE.Vector3, b: THREE.Vector3, r: number, m: THREE.
 }
 
 export function chain(length: number) {
-  const g = new THREE.Group();
+  const g = new THREE.Group(); g.name = 'chain';   // SceneFX.hang() finds these and lets them swing
   const m = mat(0x55555f, { metal: 0.6, rough: 0.5 });
   const geo = new THREE.TorusGeometry(0.09, 0.025, 5, 8);
   for (let i = 0; i * 0.15 < length; i++) {

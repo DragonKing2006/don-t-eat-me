@@ -310,3 +310,6 @@ body[data-hud=horror] #riddle.docked { display: none; }
 #s-credits ul.team li { font-family: Cinzel, serif; font-size: 18px; color: var(--gold); }
 #s-credits .credits-list h4 { margin: 10px 0 2px; font-family: Cinzel, serif; font-size: 13px; letter-spacing: .08em; color: #e8dcc0; }
 #s-credits .credits-list ul { margin: 0 0 4px; padding-left: 18px; font-size: 13px; line-height: 1.45; }
+
+/* Performance readout (Settings > Show performance) */
+#gfx-stats { position: fixed; left: 10px; bottom: 10px; z-index: 60; padding: 6px 10px; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre; color: #cfe9d8; background: rgba(8, 8, 14, .72); border-radius: 4px; pointer-events: none; }
