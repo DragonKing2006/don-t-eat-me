@@ -18,6 +18,9 @@ const mmss = (s: number) => { const t = Math.max(0, Math.ceil(s)); return `${Str
 // On/off settings: the button's data-act and its id (set-<name>) both use the setting's own name.
 const TOGGLES = ['shake', 'adaptive', 'reducedMotion', 'reducedFlash', 'stats'] as const;
 
+// Full address on purpose: a relative url() in a CSS variable resolves against the stylesheet, which the build moves to assets/.
+const cssUrl = (f: string) => `url("${new URL(`assets/ui/${f}.png`, document.baseURI).href}")`;
+
 export class UI {
   screen: ScreenId = null;
   onAction: (act: string) => void = () => {};
@@ -31,7 +34,7 @@ export class UI {
     // Kenney Fantasy UI Borders and Game Icons (CC0). URLs are set here, relative to the page, so the
     // build works from any folder (itch.io serves the game from a sub-path).
     const root = document.documentElement.style;
-    for (const b of ['gold', 'stone', 'cyan', 'ember']) root.setProperty(`--b-${b}`, `url("./assets/ui/border_${b}.png")`);
+    for (const b of ['gold', 'stone', 'cyan', 'ember']) root.setProperty(`--b-${b}`, cssUrl(`border_${b}`));
     document.querySelectorAll<HTMLElement>('[data-ic]').forEach((el) => this.icon(el, el.dataset.ic!));
     // Buttons with data-act report to the game.
     document.querySelectorAll<HTMLElement>('[data-act]').forEach((b) => {
@@ -52,7 +55,7 @@ export class UI {
     window.addEventListener('keydown', (e) => this.menuKey(e));
   }
 
-  private icon(el: HTMLElement, name: string) { el.style.setProperty('--ic', `url("./assets/ui/icons/${name}.png")`); }
+  private icon(el: HTMLElement, name: string) { el.style.setProperty('--ic', cssUrl(`icons/${name}`)); }
 
   // ---------- Screens ----------
   show(id: ScreenId) {
