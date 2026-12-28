@@ -25,10 +25,30 @@ What changed, where to see it, how to tune it, and what was measured. Everything
 
 - **Rules unchanged.** A scripted run with real key presses escaped all six classic rooms using the original solutions. The map checks and the 2–6 player online test (three runs) pass, and no file in `server/` or `src/shared/` changed.
 - **Grounding of clues.** All five horror memory marks, the last-door paper and the door panel were checked in screenshots. Water is masked away from clue spots.
-- **The grab touches the potato.** At the moment of capture the chef's hand is 0.45 m (classic), 0.43 m (Catch) and 0.54 m (horror) from the potato's centre, which is about its surface.
+- **The grab touches the potato.** At the moment of capture the chef's hand is 0.42 m (classic), 0.37 m (Catch) and 0.32 m (horror) from the potato's centre, which is about its surface.
 - **Fracture cleans up.** 14 live fragments after a break, 0 fifteen seconds later.
 - **Reduced flashing works.** Peak lightning light drops from 16.4 to 3.8.
 - **Adaptive resolution works.** Fed 25 FPS it falls to 55%; fed 60 FPS it returns to 100%.
+
+## The characters
+
+Both characters are drawn and animated live in Three.js on the original models. Nothing is pre-rendered. Collision sizes, speeds, controls, catch distances and network messages are unchanged.
+
+| | Before | After |
+|---|---|---|
+| Potato | ![](docs/graphics/before-potato.jpg) | ![](docs/graphics/after-potato.jpg) |
+| Chef | ![](docs/graphics/before-chef.jpg) | ![](docs/graphics/after-chef.jpg) |
+
+More: [chef poses](docs/graphics/after-chef-poses.jpg), [horror chef](docs/graphics/after-chef-horror.jpg).
+
+- **Potato** (`src/characters/Potato.ts`): smooth pitted skin shaped from the original Pixor body, large shader-drawn eyes with real eyelids, ten expressions including scared, happy, surprised (`shock`) and exhausted, separate walk, run and dash cycles, and squash and stretch that keeps its volume. It tires when it runs and dashes: heavy lids, panting and sweat. That is only a look, it never slows down.
+- **Chef** (`src/characters/Chef.ts`, `ChefBuild.ts`): the 20 body parts of the original model are merged into one mesh on the same skeleton, with a new head, pleated hat, moustache, neckerchief, stitched jacket and a cloth apron. His steps follow the ground he really covers, so his feet do not slide. In a chase he claws ahead with one hand and cocks the pan with the other.
+- **Horror look** (`chef.setHorror(true)`): ember eyes that glow in the dark, filed teeth in a fixed grin, stained clothes and a rusty cleaver.
+- **Shared face** (`src/characters/Face.ts`): an expression is one row of numbers in `LOOKS` (potato) or `FACES` (chef). Edit a row to change a mood.
+
+`/tests/character-studio.html` on the dev server shows every expression and pose side by side: add `?set=faces`, `poses`, `variants`, `chef`, `chefpose` or `chefhorror`, and `&q=low` for another preset.
+
+**Cost:** measured back to back with the previous version on the same machine, the frame time is the same within the run-to-run variation (High: 21.4 / 19.8 / 18.1 ms now, 16.6–22.2 / 20.0–20.5 / 18.9–19.4 ms before, for classic / Catch / horror). Those runs were made while other programs were busy, so compare them with each other and not with the table under Performance. Draw calls fell (Catch 555 to 512, horror 343 to 288) and triangles rose (Catch 267,000 to 343,000). Memory stays flat over repeated rounds of all modes.
 
 ## Settings
 
@@ -95,7 +115,7 @@ Two rules worth knowing. Do not add, remove or hide a light during play: set its
 
 ## Files
 
-**New:** `src/graphics/` (`GraphicsManager`, `QualityManager`, `PostProcessing`, `MaterialLibrary`, `ProceduralTextures`, `NoiseDisplacement`, `InstanceManager`, `Water`, `LightningSystem`, `SceneFX`), `src/physics/` (`SpringDamper`, `GroundingSystem`, `ClothSimulation`, `FractureSystem`), `src/animation/` (`IKSolver`, `CharacterIK`), `tests/graphics-harness.js`, `tests/snap-server.mjs`, `docs/graphics/`.
+**New:** `src/graphics/` (`GraphicsManager`, `QualityManager`, `PostProcessing`, `MaterialLibrary`, `ProceduralTextures`, `NoiseDisplacement`, `InstanceManager`, `Water`, `LightningSystem`, `SceneFX`), `src/physics/` (`SpringDamper`, `GroundingSystem`, `ClothSimulation`, `FractureSystem`), `src/animation/` (`IKSolver`, `CharacterIK`), `src/characters/` (`Face`, `ChefBuild`), `tests/graphics-harness.js`, `tests/snap-server.mjs`, `tests/character-studio.html`, `docs/graphics/`.
 
 **Changed:** `index.html`, `src/characters/` (`Chef`, `Potato`), `src/core/` (`Assets`, `Game`, `Settings`), `src/levels/` (`GridLevel`, `Kit`, `RoomBuilder`), `src/modes/` (all), `src/puzzles/` (`LeverPuzzle`, `SlicePuzzle`, `Puzzle`), `src/systems/` (`CameraController`, `Particles`), `src/ui/` (`MenuScene`, `UI`, `style.css`), `tests/online.check.ts`.
 

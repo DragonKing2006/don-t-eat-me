@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8"><base href="/"><title>Character studio (dev only)</title>
+<style>body{margin:0;background:#15141c;color:#ddd;font:12px system-ui}canvas{display:block}#l span{position:absolute;padding:3px 6px;pointer-events:none}</style><div id="l"></div>
+<!-- Dev-only contact sheets of the real in-game characters: npm run dev, then open
+     /tests/character-studio.html?set=faces|poses|variants|chef|chefhorror|chefpose  (&q=low|medium|high|ultra). Not in the production build. -->
+<script type="module">
+import * as THREE from 'three';
+import { Assets } from '/src/core/Assets.ts';
+import { Potato, usePotatoModel } from '/src/characters/Potato.ts';
+import { Chef, useChefModel } from '/src/characters/Chef.ts';
+import { environment, G } from '/src/graphics/MaterialLibrary.ts';
+import { Q } from '/src/graphics/QualityManager.ts';
+const P = new URLSearchParams(location.search), set = P.get('set') ?? 'faces';
+Q.level = P.get('q') ?? 'high';
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setPixelRatio(Math.min(2, devicePixelRatio)); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.shadowMap.enabled = true; document.body.append(r.domElement);
+const A = new Assets(); await A.loadAll(() => {});
+usePotatoModel(A.has('potato_model') ? A.clone('potato_model') : null);
+useChefModel(A.has('chef_model') ? { make: () => A.skinned('chef_model'), clips: A.clips.get('chef_model') ?? [] } : null);
+const potato = (label, f, o = {}) => ({ label, o, make() { const p = new Potato(o.variant ?? 'raw'); f?.(p); p.facing = p.root.rotation.y = o.turn ?? 0.25; return p; } });
+const chef = (label, f, o = {}) => ({ label, o: { chef: true, ...o }, make() { const c = new Chef(); f?.(c); c.facing = c.root.rotation.y = o.turn ?? 0.35; return c; } });
+const EX = ['neutral', 'happy', 'scared', 'determined', 'sad', 'shock', 'exhausted', 'confused', 'sleep', 'dead'];
+const hr = (c) => c.setHorror?.(true);
+const face = { cam: [0, 2.72, 1.75], at: [0, 2.66, 0], turn: 0.2 };
+const SETS = {
+  faces: EX.map((e) => potato(e, (p) => p.setExpression(e))),
+  poses: [['walk', 'run', 0.4], ['run', 'run', 1], ['dash', 'dash', 1], ['fear', 'fear', 0], ['celebrate', 'celebrate', 0], ['stuck', 'stuck', 0], ['held', 'held', 0], ['carry', 'carry', 1], ['flat', 'flat', 0], ['faint', 'faint', 0]]
+    .map(([l, pose, s]) => potato(l, (p) => { p.pose = pose; p.speed01 = s; if (pose === 'dash') p.setExpression('determined'); if (pose === 'fear' || pose === 'held') p.setExpression('scared'); if (pose === 'celebrate') p.setExpression('happy'); }, { turn: 0.7, back: 3.4 })),
+  variants: [...['raw', 'peeled', 'roasted', 'burnt', 'fries'].map((v) => potato(v, (p) => p.setExpression('determined'), { variant: v, back: 3.2 })), ...['golden', 'fried', 'boiled', 'poisoned', 'magical'].map((s) => potato(s, (p) => p.setState(s, 0), { back: 3.2 }))],
+  chef: [chef('idle', null, { turn: 0.3 }), chef('side', null, { turn: 1.5 }), chef('back', null, { turn: 2.9 }), chef('face', null, face)],
+  chefhorror: [chef('horror', hr, { turn: 0.3 }), chef('side', hr, { turn: 1.5 }), chef('chasing', (c) => { hr(c); c.pose = 'walk'; c.speed01 = 1; c.chase = 1; }, { turn: 0.7 }), chef('horror face', hr, face)],
+  chefpose: ['walk', 'chase', 'place', 'grab', 'lift', 'angry', 'victory', 'stunned', 'lurk', 'faceangry'].map((k) => chef(k, (c) => { c.pose = k === 'chase' ? 'walk' : k === 'faceangry' ? 'angry' : k; c.speed01 = k === 'chase' ? 1 : k === 'walk' ? 0.4 : 0; c.chase = k === 'chase' ? 1 : 0; if (k === 'grab') c.look = new THREE.Vector3(0.4, 0.7, 1.5); if (/angry/.test(k)) c.setAngry(1); }, k === 'faceangry' ? face : { turn: 0.6 })),
+};
+const cells = SETS[set].map((c) => {
+  const s = new THREE.Scene(); s.background = new THREE.Color(0x23212c); s.environment = environment(r); s.environmentIntensity = 0.7;
+  const key = new THREE.DirectionalLight(0xffe2bd, 2.6); key.position.set(-2.5, 5, 4); key.castShadow = true; key.shadow.mapSize.setScalar(1024); key.shadow.camera.left = key.shadow.camera.bottom = -3; key.shadow.camera.right = key.shadow.camera.top = 4; key.shadow.normalBias = 0.03;
+  const rim = new THREE.DirectionalLight(0x8fb4ff, 2); rim.position.set(3, 3, -4);
+  const fl = new THREE.Mesh(new THREE.CircleGeometry(4, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3a3745, roughness: 1 })); fl.receiveShadow = true;
+  s.add(key, rim, fl, new THREE.HemisphereLight(0xaab0ff, 0x3a2a20, 0.5));
+  const o = c.make(); s.add(o.root);
+  const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+  if (c.o.cam) { cam.position.set(...c.o.cam); cam.lookAt(...c.o.at); } else if (c.o.chef) { cam.position.set(0, 2.1, 7.4); cam.lookAt(0, 1.62, 0); } else { cam.position.set(0, 1.15, c.o.back ?? 2.9); cam.lookAt(0, 0.75, 0); }
+  return { s, o, cam, label: c.label };
+});
+const cols = cells.length > 5 ? 5 : cells.length, rows = Math.ceil(cells.length / cols);
+const labels = document.getElementById('l');
+function draw(dt) {
+  const W = innerWidth, H = innerHeight, w = W / cols, h = H / rows; r.setSize(W, H); r.setScissorTest(true); G.uTime.value += dt;
+  labels.replaceChildren(...cells.map((c, i) => { const e = document.createElement('span'); e.textContent = c.label; e.style.left = (i % cols) * w + 'px'; e.style.top = Math.floor(i / cols) * h + 'px'; return e; }));
+  cells.forEach((c, i) => { const x = (i % cols) * w, y = H - (Math.floor(i / cols) + 1) * h; r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); c.cam.aspect = w / h; c.cam.updateProjectionMatrix(); r.render(c.s, c.cam); });
+}
+const sim = (sec) => { for (let t = 0; t < sec; t += 1 / 60) for (const c of cells) { c.o.update(1 / 60); c.o.root.position.set(0, 0, 0); } };
+sim(1.3); draw(0);
+window.studio = { sim, draw, cells, ready: true, go(sec) { sim(sec); draw(sec); } };
+if (P.has('play')) { let l = performance.now(); const f = (n) => { const dt = Math.min(0.05, (n - l) / 1000); l = n; sim(dt); draw(dt); requestAnimationFrame(f); }; requestAnimationFrame(f); }
+</script>

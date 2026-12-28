@@ -51,8 +51,8 @@ All audio was converted to AAC (`.m4a`) with macOS `afconvert` so every target b
 
 ## Original work by Team Potato
 
-- The potato's face, eyes, eyebrows, mouth, arms, legs, expressions, poses and nine cooked states (on the Pixor body).
-- The chef's extra-tall puffed toque, moustache, eyebrows and frying pan (added to the Poly Molly model), and the procedural poses layered on its clips.
+- The potato's skin, face, eyes, eyelids, eyebrows, mouth, arms, legs, expressions, animations and nine cooked states (body shape taken from the Pixor model).
+- The chef's head, face, pleated toque, moustache, neckerchief, jacket details, cloth apron, frying pan, cleaver and horror look (built on the Poly Molly body, skeleton and clips), and the procedural poses layered on those clips.
 - Puzzle machines: levers, peeling wheel, mallet stump, brazier, roasting hearth and heat seal, liquid tanks and valves, cauldrons, guillotine and magic scale, pedestals, throne, portcullis and doors, portals, the trap.
 - Symbol plaques and riddle stones (drawn at runtime).
 - Synthesized sounds: potato squeaks, chef grunts and laughs, magic, portal, whoosh and dash, sizzle and frying, the heat riser, the heartbeat, the adaptive in-game score, the brass fallback fanfare and the sad trombone. Each recorded sound also has a synthesized fallback.

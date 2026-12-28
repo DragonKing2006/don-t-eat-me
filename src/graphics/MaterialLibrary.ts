@@ -32,9 +32,13 @@ const KIND: Record<string, { warm: Row; cold: Row }> = {
   leather: { warm: ['leather', 1.6, 0.5, 1, 0], cold: ['leather', 1.6, 0.5, 1, 0] },
   ceramic: { warm: ['ceramic', 1.4, 0.35, 1, 0], cold: ['ceramic', 1.4, 0.35, 1, 0] },
   potato: { warm: ['potato', 1.1, 0.75, 1, 0], cold: ['potato', 1.1, 0.75, 1, 0] },
+  potatoLid: { warm: ['potato', 0.2, 0.4, 1, 0], cold: ['potato', 0.2, 0.4, 1, 0] },     // eyelids are unit spheres scaled down
   moss: { warm: ['moss', 1.5, 0.9, 1, 0], cold: ['moss', 1.5, 0.9, 1, 0] },
   mud: { warm: ['mud', 0.5, 0.7, 1, 0], cold: ['mud', 0.5, 0.7, 1, 0] },
-  chef: { warm: ['leather', 2.4, 0.18, 1, 0], cold: ['weave', 1.7, 0.28, 1, 0] },
+  chef: { warm: ['leather', 6, 0.1, 1, 0], cold: ['weave', 5, 0.22, 1, 0] },
+  chefHead: { warm: ['leather', 8, 0.05, 1, 0], cold: ['leather', 8, 0.05, 1, 0] },
+  chefLid: { warm: ['sand', 0.2, 0.05, 1, 0], cold: ['sand', 0.2, 0.05, 1, 0] },
+  linen: { warm: ['weave', 5, 0.25, 1, 0], cold: ['weave', 5, 0.25, 1, 0] },
 };
 export type Kind = keyof typeof KIND;
 export interface SurfOpts { kind: string; local?: boolean; move?: 'floor' | 'wall' | 'sway' }

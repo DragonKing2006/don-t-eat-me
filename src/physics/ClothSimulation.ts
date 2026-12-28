@@ -54,7 +54,7 @@ export class Cloth {
   setPin(i: number, j: number, v: THREE.Vector3) { v.toArray(this.pinPos, (j * this.o.nx + i) * 3); }
 
   update(dt: number) {
-    const { p, q, pin, pinPos } = this, it = Q.p.cloth, fixed = 1 / 60;
+    const { p, q, pin, pinPos } = this, it = Math.max(2, Q.p.cloth), fixed = 1 / 60;
     // A teleport (new round, new room) carries the whole sheet along instead of stretching it across the map.
     for (let k = 0; k < this.n; k++) if (pin[k]) {
       const dx = pinPos[k * 3] - p[k * 3], dy = pinPos[k * 3 + 1] - p[k * 3 + 1], dz = pinPos[k * 3 + 2] - p[k * 3 + 2];

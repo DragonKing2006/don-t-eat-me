@@ -102,6 +102,7 @@ export class HorrorMode implements GameMode {
     this.cam.shakeEnabled = ctx.settings.data.shake;
     this.cam.height = 9.5; this.cam.back = 7.5; this.cam.rate = 5;
     this.scene.add(this.particles.group, this.potato.root, this.chef.root, this.candleLight, this.glowLight);
+    this.chef.setHorror(true);
     this.camoObj = ctx.assets.clone('crate_potatoes');
     this.camoObj.scale.setScalar(1.3); this.camoObj.visible = false;
     this.scene.add(this.camoObj);

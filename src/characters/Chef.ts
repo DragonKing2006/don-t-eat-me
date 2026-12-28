@@ -6,6 +6,10 @@ import { ChefIK, type IKGoals } from '../animation/CharacterIK';
 import { Cloth } from '../physics/ClothSimulation';
 import { Q } from '../graphics/QualityManager';
 import type { Ground } from '../physics/GroundingSystem';
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { Spring } from '../physics/SpringDamper';
+import { Face, REST, patchGeometry, type Shape } from './Face';
+import * as B from './ChefBuild';
 
 // The obsessed chef: oversized, built from grouped meshes and animated procedurally
 // (no rigged model needed). Poses drive walk, run, trap placing, capture, anger and victory.
@@ -16,10 +20,16 @@ export type ChefPose = 'idle' | 'walk' | 'place' | 'grab' | 'lift' | 'angry' | '
 // SkeletonUtils clone and AnimationMixer. If the file failed to load, the procedural chef below is used.
 type RigSource = { make: () => THREE.Object3D | null; clips: THREE.AnimationClip[] };
 let RIG: RigSource | null = null;
-export function useChefModel(src: RigSource | null) { RIG = src && src.clips.length ? src : null; }
+export function useChefModel(src: RigSource | null) {
+  RIG = null;
+  const base = src && src.clips.length ? src.make() : null; if (!base) return;
+  B.prepareChef(base);                                   // one merged, reshaped body that every Chef clones
+  RIG = { make: () => skeletonClone(base), clips: src!.clips };
+}
 const GRIP = new THREE.Vector3(0, -0.7, 0.1), HOLD = new THREE.Vector3(0, 0.5, 0);
 const RIG_SCALE = 1.55;   // 1.93 m cook → about 3 m: an oversized, cartoon-menacing chef
 
+interface Pin { i: number; j: number; bone: THREE.Object3D; at: THREE.Vector3 }
 interface Rig {
   model: THREE.Object3D;
   mixer: THREE.AnimationMixer;
@@ -31,6 +41,24 @@ interface Rig {
   mats: THREE.MeshStandardMaterial[];
   lastT: number;
 }
+
+// What his face does in each pose. `hunt` is the grin he wears while running someone down.
+const F = (o: Partial<Shape>): Shape => ({ ...REST, tongue: 1, ...o });
+const FACES: Record<ChefPose | 'hunt', Shape> = {
+  idle: F({ lid: 0.36, low: 0.2, tilt: 0.6, brow: -0.1, smile: -0.3, width: 0.55 }),
+  walk: F({ lid: 0.34, low: 0.26, tilt: 0.75, brow: -0.2, smile: 0.35, width: 0.6, skew: 0.12 }),
+  hunt: F({ lid: 0.06, low: 0.34, tilt: 1.05, brow: 0.1, pupil: 0.62, smile: 0.7, open: 0.72, width: 0.95, teeth: 2, veins: 0.45 }),
+  grab: F({ lid: 0, low: 0.2, tilt: 0.95, brow: 0.6, pupil: 0.45, smile: 0.55, open: 1, width: 0.95, teeth: 1, veins: 0.6 }),
+  lift: F({ lid: 0.42, low: 0.7, tilt: 0.35, brow: 0.5, smile: 0.7, open: 0.85, width: 0.95, teeth: 1 }),
+  victory: F({ lid: 0.5, low: 0.8, tilt: -0.1, brow: 0.7, smile: 0.75, open: 0.9, width: 0.95, teeth: 1 }),
+  angry: F({ lid: 0.04, low: 0.4, tilt: 1.25, brow: -0.3, pupil: 0.55, smile: -0.5, open: 0.8, width: 0.9, teeth: 2, tremble: 0.7, veins: 1 }),
+  stunned: F({ lid: 0.14, low: 0.1, tilt: -0.7, uneven: 0.8, brow: 0.7, pupil: 0.4, smile: -0.15, open: 0.5, width: 0.5, tongue: 2 }),
+  lurk: F({ lid: 0.52, low: 0.45, tilt: 0.95, brow: -0.3, pupil: 0.8, smile: 0.6, open: 0.36, width: 0.9, teeth: 2 }),
+  place: F({ lid: 0.42, low: 0.3, tilt: 0.3, uneven: 0.35, smile: 0.2, open: 0.24, width: 0.4, skew: 0.15, tongue: 2 }),
+};
+
+// The smile that never leaves the horror chef's face.
+const GRIN = F({ lid: 0.1, low: 0.3, tilt: 0.95, brow: -0.1, pupil: 0.6, smile: 0.72, open: 0.42, width: 1, teeth: 2, veins: 0.9 });
 
 export class Chef {
   readonly root = new THREE.Group();
@@ -59,10 +87,13 @@ export class Chef {
   private goals: IKGoals = { look: null, grab: null, touch: null, hold: null, place: false };
   private carried: { obj: THREE.Object3D; from: THREE.Vector3; t: number } | null = null;
   private wp = new THREE.Vector3();
-  private step() { this.onStep?.(); this.ik?.susp.impact(0.35); if (this.onFoot) { this.root.getWorldPosition(this.wp); this.onFoot(this.wp.x, this.wp.z); } }
+  private step() { this.onStep?.(); this.ik?.susp.impact(0.35); this.hatX.kick(0.9); this.flare.kick(1.1); if (this.onFoot) { this.root.getWorldPosition(this.wp); this.onFoot(this.wp.x, this.wp.z); } }
   ik: ChefIK | null = null;
-  private cloth: { c: Cloth; pins: THREE.Vector3[]; bone: THREE.Object3D }[] = [];
+  private cloth: { c: Cloth; pins: Pin[] }[] = [];
   private bones: Record<string, THREE.Object3D | null> = {};
+  private face: Face | null = null; private headG: THREE.Group | null = null; private hat: THREE.Mesh | null = null; private stache: THREE.Mesh[] = [];
+  private hatX = new Spring(120, 7); private hatZ = new Spring(120, 7); private flare = new Spring(210, 9); private lastYaw = 0; private twitch = 2;
+  private horror = false; private swap: { mesh: THREE.Mesh; geo: (evil: boolean) => THREE.BufferGeometry }[] = []; private apron: THREE.MeshStandardMaterial | null = null;
 
   private rig: Rig | null = null;
 
@@ -135,7 +166,8 @@ export class Chef {
   get position() { return this.root.position; }
 
   setAngry(k: number) {
-    if (this.rig) { this.rig.mats.forEach((m) => m.emissive.setRGB(0.45 * k, 0.03 * k, 0)); return; }
+    // A flush, not a lamp: in the dark of horror mode only the eyes may glow.
+    if (this.rig) { const q = this.horror ? k * 0.2 : k; this.rig.mats.forEach((m, i) => m.emissive.setRGB((i ? 0.2 : 0.1) * q, 0.012 * q, 0)); return; }
     this.skin.emissive.setRGB(0.5 * k, 0.02 * k, 0);
   }
   showPan(v: boolean) { if (this.pan) this.pan.visible = v; }
@@ -146,7 +178,7 @@ export class Chef {
     this.root.add(model);
     // GLTFLoader strips ':' from node names, so 'mixamorig:Head' arrives as 'mixamorigHead'.
     const bone = (n: string) => model.getObjectByName(`mixamorig${n}`) ?? model.getObjectByName(`mixamorig:${n}`) ?? null;
-    const head = bone('Head'), hand = bone('RightHand'), headTop = bone('HeadTop_End');
+    const head = bone('Head'), hand = bone('RightHand');
     const mats: THREE.MeshStandardMaterial[] = [];
     const black = new THREE.MeshStandardMaterial({ color: 0x0b0a10, roughness: 1 });
     model.traverse((o) => {
@@ -162,24 +194,7 @@ export class Chef {
     for (const c of RIG!.clips) actions[c.name] = mixer.clipAction(c);
 
     const M = (c: number, r = 0.7) => new THREE.MeshStandardMaterial({ color: silhouette ? 0x0b0a10 : c, roughness: r, flatShading: true });
-    if (head) {
-      // Cartoon extras on the head bone (model units, before the 1.55 scale): a tall puffed toque,
-      // a big handlebar moustache and heavy eyebrows.
-      const top = headTop ? headTop.position.y : 0.24;
-      const white = M(0xffffff, 0.6);
-      const hat = new THREE.Group(); hat.position.set(0, top * 1.0, 0);
-      [[0, 0.1, 0, 0.12], [0.08, 0.07, 0.03, 0.085], [-0.08, 0.07, 0.02, 0.085], [0.02, 0.08, -0.08, 0.09], [-0.01, 0.17, 0.01, 0.08]]
-        .forEach(([x, y, z, r]) => { const b = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), white); b.position.set(x, y, z); hat.add(b); });
-      head.add(hat);
-      const brown = M(0x3a2416, 0.9);
-      for (const sd of [-1, 1]) {
-        const st = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.018, 6, 10, Math.PI * 0.9), brown);
-        st.position.set(sd * 0.04, top * 0.3, 0.115); st.rotation.set(0, sd * 0.25, sd > 0 ? 0.25 : Math.PI - 0.25);
-        const brow = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.022, 0.02), brown);
-        brow.position.set(sd * 0.045, top * 0.66, 0.112);
-        head.add(st, brow); this.brows.push(brow);
-      }
-    }
+    if (head) this.buildHead(head, bone('Spine2'), bone('Hips'), mats, silhouette ? black : null);
     if (hand && !silhouette) {
       // Frying pan in the right hand. In the cook's rig the hand's local -Z runs down the arm.
       const panG = new THREE.Group();
@@ -191,41 +206,91 @@ export class Chef {
       inside.rotation.x = -Math.PI / 2; inside.position.y = 0.466;
       panG.add(handle, dish, inside); panG.rotation.set(-Math.PI / 2, 0, 0.3);
       hand.add(panG); this.pan = panG;
+      const knife = new THREE.Group(); knife.rotation.copy(panG.rotation); knife.visible = false;
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.023, 0.25, 8), M(0x2e1a10)); grip.position.y = 0.125;
+      knife.add(grip, new THREE.Mesh(B.cleaverGeometry(), surface(new THREE.MeshStandardMaterial({ color: 0xa9a4a0, roughness: 0.5, metalness: 0.9 }), { kind: 'rust', local: true })));
+      knife.traverse((o) => (o.castShadow = true)); hand.add(knife); this.tool = knife;
     }
     this.root.add(this.handR);
     this.rig = { model, mixer, actions, current: null, hand: hand ?? model, head: head ?? model, spine: bone('Spine1'), mats, lastT: 0 };
     for (const n of ['Hips', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot']) this.bones[n] = bone(n);
     this.ik = new ChefIK(this.root, model, bone);
-    if (!silhouette && Q.p.cloth > 0 && this.bones.Hips) this.dressCloth(this.bones.Hips);
+    if (!silhouette && this.bones.Hips) this.dressCloth(this.bones.Hips, bone);
     this.play('idle', 0);
   }
 
-  // A linen apron and a kitchen towel: Verlet sheets pinned to the hips, pushed around by the legs.
-  private dressCloth(hips: THREE.Object3D) {
+  // Sculpted head, toque, moustache and clothing details, each riding on its bone.
+  private buildHead(head: THREE.Object3D, chest: THREE.Object3D | null, hips: THREE.Object3D | null, mats: THREE.MeshStandardMaterial[], black: THREE.Material | null) {
+    const mat = (kind: string, r: number) => { const m = surface(new THREE.MeshStandardMaterial({ roughness: r, vertexColors: true }), { kind, local: true }); if (!black) mats.push(m); return m; };
+    const skin = black ?? mat('chefHead', 0.72), cloth = black ?? surface(new THREE.MeshStandardMaterial({ roughness: 0.95, vertexColors: true }), { kind: 'linen', local: true });
+    const hair = black ?? new THREE.MeshStandardMaterial({ roughness: 0.55, vertexColors: true });
+    const put = (to: THREE.Object3D, geo: (evil: boolean) => THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(geo(false), m); o.castShadow = true; to.add(o); this.swap.push({ mesh: o, geo }); return o; };
+    const g = this.headG = new THREE.Group(); g.scale.setScalar(1.2); head.add(g);
+    put(g, B.headGeometry, skin);
+    this.hat = put(g, B.hatGeometry, cloth); this.hat.position.y = B.HAT_Y; this.hat.rotation.x = -0.09;
+    for (const s of [-1, 1]) { const m = new THREE.Mesh(B.stacheGeometry(), hair); m.position.set(s * 0.004, 0.094, B.headFront(0, 0.094) + 0.006); m.scale.x = s; m.castShadow = true; g.add(m); this.stache.push(m); }
+    if (chest) put(chest, B.chestGeometry, cloth);
+    if (hips) put(hips, B.waistGeometry, cloth);
+    const E = B.FACE, lid = black ?? surface(new THREE.MeshStandardMaterial({ color: 0xe0a47e, roughness: 0.7 }), { kind: 'chefLid', local: true });
+    this.face = new Face({
+      eye: { x: E.eyeX, y: E.eyeY, z: B.headFront(E.eyeX, E.eyeY) - 0.012, r: E.eyeR, tall: 1.05, flat: 0.72, look: { iris: 0x7f8f4a, rim: 0x20260f } },
+      lid, brow: { geo: B.browGeometry(), mat: hair, x: 0.064, y: 0.262, z: B.headFront(0.05, 0.255) + 0.006 },
+      mouth: patchGeometry(0, E.mouthY, E.mouthW, E.mouthH, B.headFront, 0.004), mouthAspect: E.mouthW / E.mouthH, mouthLook: { lip: 0x5a2318, inside: 0x3a0a0a },
+    });
+    this.lid = lid as THREE.MeshStandardMaterial; g.add(this.face.group);
+    // The menu silhouette keeps its secrets: only the eyes catch the light.
+    if (black) { this.face.mouth.visible = false; this.face.white = 0x0b0a10; this.face.iris = 0xff7a24; this.face.glow = 2.5; }
+  }
+  private lid: THREE.MeshStandardMaterial | null = null;
+
+  // THE LAST POTATO: same man, gone wrong. Hollow face, burning eyes, filed teeth, filthy whites and a cleaver.
+  setHorror(on: boolean) {
+    if (on === this.horror || !this.rig || !this.face) return;
+    this.horror = on;
+    this.swap.forEach((s) => (s.mesh.geometry = s.geo(on)));
+    this.face.iris = on ? 0xff5a18 : 0x7f8f4a; this.face.glow = on ? 2.4 : 0; this.face.white = on ? 0xb9a884 : 0xfffaf0; this.face.sharp = on ? 1 : 0; this.face.lip = on ? 0x2a0c0a : 0x5a2318;
+    this.lid!.color.setHex(on ? 0x8a6a5a : 0xe0a47e);
+    this.rig.mats[0].color.setHex(on ? 0x94988c : 0xffffff);
+    if (this.apron) { this.apron.map = B.apronTexture(on); this.apron.color.setHex(on ? 0xcfc4ae : 0xffffff); }
+    const was = this.pan?.visible ?? true; if (this.pan && this.tool) { this.pan.visible = false; [this.pan, this.tool] = [this.tool, this.pan]; this.pan.visible = was; }
+  }
+  private tool: THREE.Group | null = null;          // whichever of pan and cleaver he is not holding
+
+  // The apron: the bib is pinned to the chest and belly, the skirt below the waist is a free Verlet sheet pushed around by
+  // the legs. A kitchen towel hangs from the string.
+  private dressCloth(hips: THREE.Object3D, bone: (n: string) => THREE.Object3D | null) {
     this.root.updateMatrixWorld(true);
-    const S = RIG_SCALE, linen = cloneMat(pbr('fabric')), towel = cloneMat(pbr('fabric')) as THREE.MeshStandardMaterial;
-    linen.side = towel.side = THREE.DoubleSide; towel.color.setHex(0xa8432e);
-    const add = (nx: number, ny: number, at: (u: number, v: number) => THREE.Vector3, m: THREE.Material, ragged = 0) => {
-      const c = new Cloth({ nx, ny, rest: at, material: m, wind: 0.5, damping: 0.965, ragged });
-      const pins = Array.from({ length: nx }, (_, i) => hips.worldToLocal(at(i / (nx - 1), 0)));
-      this.root.add(c.mesh); this.cloth.push({ c, pins, bone: hips });
+    const S = RIG_SCALE, linen = cloneMat(pbr('fabric')) as THREE.MeshStandardMaterial, towel = cloneMat(pbr('fabric')) as THREE.MeshStandardMaterial;
+    surface(linen, { kind: 'linen', local: true }); surface(towel, { kind: 'linen', local: true });
+    linen.side = towel.side = THREE.DoubleSide; linen.map = B.apronTexture(false); linen.color.setHex(0xffffff); this.apron = linen; towel.color.setHex(0xa8432e);
+    const add = (nx: number, ny: number, at: (u: number, v: number) => THREE.Vector3, m: THREE.Material, rows: (THREE.Object3D | null)[]) => {
+      const c = new Cloth({ nx, ny, rest: at, material: m, wind: 0.5, damping: 0.965, pinned: (_i, j) => j < rows.length }), pins: Pin[] = [];
+      rows.forEach((b, j) => { for (let i = 0; i < nx; i++) { const to = b ?? hips; pins.push({ i, j, bone: to, at: to.worldToLocal(at(i / (nx - 1), j / (ny - 1))) }); } });
+      this.root.add(c.mesh); this.cloth.push({ c, pins });
     };
-    add(9, 8, (u, k) => { const a = (u - 0.5) * 1.75, r = 0.255 + k * 0.03; return new THREE.Vector3(Math.sin(a) * r * S, (1.03 - k * 0.52) * S, Math.cos(a) * r * S * 1.02); }, linen);
-    add(4, 6, (u, k) => new THREE.Vector3((-0.255 - k * 0.01) * S, (1.0 - k * 0.3) * S, (0.02 + (u - 0.5) * 0.13) * S), towel);
+    const NY = 12, W = 4 / (NY - 1), waist = 1.035;
+    const front = (x: number, y: number) => Math.max(0.03, B.torsoFront(x, y));
+    add(9, NY, (u, k) => {
+      const t = Math.min(1, k / W), d = Math.max(0, (k - W) / (1 - W)), y = k <= W ? 1.262 - t * (1.262 - waist) : waist - d * 0.52;
+      const half = k <= W ? 0.1 + 0.1 * t * t : 0.2 + d * 0.045, x = (u - 0.5) * 2 * half;
+      const z = (k <= W ? front(x, y) : THREE.MathUtils.lerp(front(x, waist), front(x * 0.8, waist) - 0.02, d)) + 0.014 + (k > W ? 0.012 * Math.min(1, d * 6) : 0);
+      return new THREE.Vector3(x * S, y * S, z * S);
+    }, linen, [bone('Spine2'), bone('Spine1'), bone('Spine1'), bone('Spine'), hips]);
+    add(4, 6, (u, k) => new THREE.Vector3((-0.285 - k * 0.01) * S, (1.03 - k * 0.3) * S, (0.03 + (u - 0.5) * 0.13) * S), towel, [hips]);
   }
 
   private updateCloth(dt: number) {
     if (!this.cloth.length) return;
-    const B = this.bones, S = RIG_SCALE, balls: { x: number; y: number; z: number; r: number }[] = [];
+    const J = this.bones, S = RIG_SCALE, balls: { x: number; y: number; z: number; r: number }[] = [];
     const push = (p: THREE.Vector3, r: number) => balls.push({ x: p.x, y: p.y, z: p.z, r: r * S });
     const p = new THREE.Vector3(), q = new THREE.Vector3();
-    push(p.setFromMatrixPosition(B.Hips!.matrixWorld), 0.235);
+    push(p.setFromMatrixPosition(J.Hips!.matrixWorld), 0.235);
     for (const s of ['Left', 'Right']) {
-      const a = p.setFromMatrixPosition(B[`${s}UpLeg`]!.matrixWorld).clone(), b = q.setFromMatrixPosition(B[`${s}Leg`]!.matrixWorld).clone(), c = new THREE.Vector3().setFromMatrixPosition(B[`${s}Foot`]!.matrixWorld);
+      const a = p.setFromMatrixPosition(J[`${s}UpLeg`]!.matrixWorld).clone(), b = q.setFromMatrixPosition(J[`${s}Leg`]!.matrixWorld).clone(), c = new THREE.Vector3().setFromMatrixPosition(J[`${s}Foot`]!.matrixWorld);
       push(a.clone().lerp(b, 0.35), 0.15); push(a.clone().lerp(b, 0.75), 0.135); push(b.clone(), 0.125); push(b.lerp(c, 0.4), 0.11);
     }
     for (const k of this.cloth) {
-      k.pins.forEach((l, i) => k.c.setPin(i, 0, p.copy(l).applyMatrix4(k.bone.matrixWorld)));
+      for (const n of k.pins) k.c.setPin(n.i, n.j, p.copy(n.at).applyMatrix4(n.bone.matrixWorld));
       k.c.balls.length = 0; k.c.balls.push(...balls); k.c.update(dt);
     }
   }
@@ -249,28 +314,38 @@ export class Chef {
     r.current = a;
   }
 
+  private at = new THREE.Vector3(); private was = new THREE.Vector3(); private pace = 0; private hunt = 0;
+
   private updateRig(dt: number) {
+    this.root.getWorldPosition(this.at); const gone = Math.hypot(this.at.x - this.was.x, this.at.z - this.was.z) / Math.max(dt, 1e-3); this.was.copy(this.at);
+    if (gone < 12) this.pace = damp(this.pace, gone, 9, dt);             // a teleport is not a sprint
     const r = this.rig!, t = this.t;
-    let clip = 'idle', ts = 1, bob = 0, wob = 0, lean = 0, browA = 0.35;
+    let clip = 'idle', ts = 1, bob = 0, wob = 0, lean = 0;
     switch (this.pose) {
       case 'walk': {
-        const s = Math.min(1, this.speed01);
-        if (s > 0.55) { clip = 'run'; ts = 0.7 + s * 0.5; } else { clip = 'walk'; ts = 0.7 + s * 1.2; }
+        // Playback follows the ground he really covers (the clips stride at 2.04 and 3.76 m/s), so planted feet do not slide.
+        const v = this.pace > 0.3 ? this.pace : this.speed01 * 5.4;
+        if (v > (r.current === r.actions.run ? 2.6 : 3)) { clip = 'run'; ts = THREE.MathUtils.clamp(v / 3.76, 0.75, 1.6); } else { clip = 'walk'; ts = THREE.MathUtils.clamp(v / 2.04, 0.5, 1.5); }
+        const k = r.current ? (r.current.time / r.current.getClip().duration) * Math.PI * 2 : 0, w = Math.min(1, v / 3);
+        wob = Math.sin(k) * 0.035 * w; bob = Math.abs(Math.sin(k)) * 0.05 * w;           // a heavy man rolls from foot to foot
         if (this.speed01 < 0.05) this.pose = 'idle';
         break;
       }
       case 'idle': if (this.speed01 > 0.08) this.pose = 'walk'; break;
-      case 'lurk': ts = 0.6; lean = 0.18; browA = 0.6; break;
+      case 'lurk': ts = 0.6; lean = 0.18; break;
       case 'place': clip = 'chop'; ts = 1.2; lean = 0.25; break;
-      case 'grab': clip = 'carry'; lean = 0.3; browA = 0.6; break;
-      case 'lift': clip = 'carry'; bob = Math.abs(Math.sin(t * 6)) * 0.1; browA = -0.2; break;
-      case 'angry': clip = 'chop'; ts = 2.4; bob = Math.abs(Math.sin(t * 12)) * 0.22; wob = Math.sin(t * 24) * 0.06; browA = 0.8;
+      case 'grab': clip = 'carry'; lean = 0.3; break;
+      case 'lift': clip = 'carry'; bob = Math.abs(Math.sin(t * 6)) * 0.1; break;
+      case 'angry': clip = 'chop'; ts = 2.4; bob = Math.abs(Math.sin(t * 12)) * 0.22; wob = Math.sin(t * 24) * 0.06;
         if (Math.sin(t * 12) > 0.95) this.step(); break;
-      case 'victory': clip = 'wave'; ts = 1.4; bob = Math.abs(Math.sin(t * 6)) * 0.18; browA = -0.3; break;
+      case 'victory': clip = 'wave'; ts = 1.4; bob = Math.abs(Math.sin(t * 6)) * 0.18; break;
       case 'stunned': ts = 0.4; wob = Math.sin(t * 8) * 0.12; break;
     }
+    // Closing in on a potato he can see: any mode gets the chase pose, the mode's own value only makes it stronger.
+    const near = this.pose === 'walk' && this.look ? THREE.MathUtils.clamp(1.4 - this.look.distanceTo(this.at) / 6, 0, 1) : 0;
+    this.hunt = damp(this.hunt, this.pose === 'walk' ? Math.max(this.chase, near) : 0, 5, dt);
     this.play(clip, 0.2, ts);
-    r.mixer.update(dt);
+    this.ik!.before(); r.mixer.update(dt); this.ik!.after();
     // Heavy footsteps in sync with the gait (two per cycle).
     const cur = r.current;
     if (cur && (clip === 'walk' || clip === 'run')) {
@@ -289,18 +364,35 @@ export class Chef {
     r.model.rotation.z = wob + (this.ground ? ik.susp.roll : 0);
     // With IK the bend comes from the spine, so the whole body no longer tips over like a plank.
     r.model.rotation.x = damp(r.model.rotation.x, g.grab || g.place ? 0 : lean, 8, dt) + (this.ground ? ik.susp.pitch * 0.12 : 0);
-    this.brows.forEach((b, i) => (b.rotation.z = (i === 0 ? -1 : 1) * browA));
     // handR follows the hand bone but stays unscaled, so whatever it holds keeps its size.
     r.model.updateMatrixWorld(true);
-    ik.solve(this.ground, g, dt, this.pose === 'walk' ? this.chase : 0);
+    ik.solve(this.ground, g, dt, this.hunt, this.horror ? 0.3 : 0);
+    this.updateFace(dt);
     this.updateCloth(dt);
     const w = r.hand.getWorldPosition(new THREE.Vector3());
     this.root.worldToLocal(w);
-    this.handR.position.set(w.x, w.y + 0.55, w.z + 0.25);
+    this.handR.position.set(w.x, w.y + 0.55, w.z + 0.36);
     const c = this.carried;
     if (c && c.t < 1) { c.t = Math.min(1, c.t + dt / 0.28); const e = c.t * c.t * (3 - 2 * c.t); c.obj.position.copy(c.from).lerp(GRIP, e); }
   }
   private held = new THREE.Vector3();
+
+  private updateFace(dt: number) {
+    const f = this.face; if (!f) return;
+    const t = this.t, p = this.pose, hunting = p === 'walk' && this.hunt > 0.35, laugh = p === 'lift' || p === 'victory';
+    f.target = this.horror && (p === 'idle' || p === 'lurk' || (p === 'walk' && !hunting)) ? GRIN : FACES[hunting ? 'hunt' : p];
+    let gx = Math.sin(t * 0.6) * 0.35, gy = 0, talk = 0;
+    if (this.look) { this.wp.copy(this.look); this.headG!.worldToLocal(this.wp); if (this.wp.z > 0) { gx = THREE.MathUtils.clamp(this.wp.x / this.wp.z, -1, 1); gy = THREE.MathUtils.clamp((this.wp.y - 0.19) / this.wp.z, -1, 1); } }
+    if (p === 'stunned') { gx = Math.cos(t * 9); gy = Math.sin(t * 9); }
+    if (laugh) talk = Math.sin(t * 17) * 0.7 * (0.6 + 0.4 * Math.sin(t * 2.3)); else if (hunting) talk = Math.sin(t * 11) * 0.25; else if (p === 'angry') talk = Math.sin(t * 21) * 0.2;
+    f.update(dt, gx, gy, talk, p === 'angry' || p === 'grab' ? 0.8 : 0);
+    // Hat and moustache follow late: head turns, footsteps and laughter set them swinging.
+    const yaw = this.root.rotation.y, turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(yaw - this.lastYaw), Math.cos(yaw - this.lastYaw)) / Math.max(dt, 1e-3), -8, 8); this.lastYaw = yaw;
+    this.hat!.rotation.z = this.hatZ.update(turn * 0.035 + (laugh ? Math.sin(t * 17) * 0.04 : 0), dt); this.hat!.rotation.x = -0.09 + this.hatX.update(-Math.min(1, this.speed01) * 0.06 * (p === 'walk' ? 1 : 0), dt);
+    this.flare.update(f.now.smile * 0.3 + Math.max(0, f.now.tilt - 0.9) * 0.4 + talk * 0.12, dt); this.stache.forEach((m, i) => (m.rotation.z = (i ? 1 : -1) * this.flare.x));
+    // Horror: the head snaps to one side now and then, too fast to be right.
+    if (this.horror && !Q.reducedMotion) { if ((this.twitch -= dt) < -0.22) this.twitch = 1.5 + Math.random() * 4; this.headG!.rotation.z = damp(this.headG!.rotation.z, this.twitch < 0 ? 0.42 : 0.05, 26, dt); }
+  }
 
   faceTowards(x: number, z: number) { this.facing = Math.atan2(x - this.root.position.x, z - this.root.position.z); }
 

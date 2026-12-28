@@ -15,16 +15,16 @@ export class Limb {
   private a: THREE.Mesh; private b: THREE.Mesh; private joint: THREE.Mesh;
   readonly end: THREE.Mesh;
   private knee = v(); private t = v(); private d = v();
-  constructor(readonly l1: number, readonly l2: number, r: number, mat: THREE.Material, end: THREE.Mesh) {
-    const seg = (l: number) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 6).translate(0, l / 2, 0), mat);
-    this.a = seg(l1); this.b = seg(l2); this.joint = new THREE.Mesh(new THREE.SphereGeometry(r * 1.15, 6, 5), mat); this.end = end;
+  constructor(readonly l1: number, readonly l2: number, r: number, mat: THREE.Material, end: THREE.Mesh, r2 = r, private aimEnd = false) {
+    const mid = (r + r2) / 2, seg = (l: number, a: number, b: number) => new THREE.Mesh(new THREE.CylinderGeometry(b, a, l, 10).translate(0, l / 2, 0), mat);
+    this.a = seg(l1, r, mid); this.b = seg(l2, mid, r2); this.joint = new THREE.Mesh(new THREE.SphereGeometry(mid * 1.06, 10, 8), mat); this.end = end;
     this.group.add(this.a, this.b, this.joint, end);
   }
   set(root: THREE.Vector3, target: THREE.Vector3, pole: THREE.Vector3) {
     this.t.copy(target); solveTwoBone(root, this.t, pole, this.l1, this.l2, this.knee);
     this.a.position.copy(root); this.a.quaternion.setFromUnitVectors(UP, this.d.subVectors(this.knee, root).normalize());
     this.b.position.copy(this.knee); this.b.quaternion.setFromUnitVectors(UP, this.d.subVectors(this.t, this.knee).normalize());
-    this.joint.position.copy(this.knee); this.end.position.copy(this.t);
+    this.joint.position.copy(this.knee); this.end.position.copy(this.t); if (this.aimEnd) this.end.quaternion.copy(this.b.quaternion);
   }
 }
 
@@ -47,6 +47,7 @@ export class ChefIK {
   private a = v(); private b = v(); private c = v(); private pole = v(); private q = new THREE.Quaternion(); private side = v(); private fwd = v();
   private grabAt = v(); private touchAt = v();
   readonly ok: boolean;
+  private posed: THREE.Object3D[]; private rest: THREE.Quaternion[]; private kChase = 0; private t = 0;
 
   constructor(private root: THREE.Object3D, private model: THREE.Object3D, bone: (n: string) => THREE.Object3D | null) {
     for (const s of ['Left', 'Right']) {
@@ -54,8 +55,14 @@ export class ChefIK {
       const sh = bone(`${s}Shoulder`), au = bone(`${s}Arm`), al = bone(`${s}ForeArm`), hand = bone(`${s}Hand`); if (sh && au && al && hand) this.arms.push({ sh, up: au, low: al, hand });
     }
     this.spine = ['Spine', 'Spine1', 'Spine2'].map(bone).filter((b): b is THREE.Object3D => !!b); this.head = bone('Head');
+    this.posed = [...this.spine, ...this.legs.flatMap((l) => [l.up, l.low]), ...this.arms.flatMap((a) => [a.sh, a.up, a.low]), ...(this.head ? [this.head] : [])]; this.rest = this.posed.map((b) => b.quaternion.clone());
     this.ok = this.legs.length === 2 && this.arms.length === 2 && this.spine.length > 0 && !!this.head;
   }
+
+  // The mixer skips bones whose clip value did not change, so yesterday's correction would stay in and add up. Bracket
+  // mixer.update() with these two: IK always starts from the clean animated pose.
+  before() { this.posed.forEach((b, i) => b.quaternion.copy(this.rest[i])); }
+  after() { this.posed.forEach((b, i) => this.rest[i].copy(b.quaternion)); }
 
   // Body height and tilt from the suspension, applied before the limbs are solved. Returns the vertical offset.
   body(ground: Ground | null, g: IKGoals, dt: number) {
@@ -69,7 +76,7 @@ export class ChefIK {
     return this.susp.y - this.crouch;
   }
 
-  solve(ground: Ground | null, g: IKGoals, dt: number, chase: number) {
+  solve(ground: Ground | null, g: IKGoals, dt: number, chase: number, hunch = 0) {
     if (!this.ok) return;
     const W = this.root.matrixWorld, base = this.b.setFromMatrixPosition(W).y;
     this.fwd.setFromMatrixColumn(W, 2).normalize(); this.side.setFromMatrixColumn(W, 0).normalize();
@@ -82,7 +89,7 @@ export class ChefIK {
       if (f > -0.4 * d) { ty = THREE.MathUtils.clamp(Math.atan2(s, f), -1.15, 1.15); tp = THREE.MathUtils.clamp(-Math.atan2(this.c.y, d), -0.4, 0.75); }
     }
     this.yaw = damp(this.yaw, ty, 7, dt); this.pitch = damp(this.pitch, tp, 7, dt);
-    const bend = this.kGrab * 0.62 + this.kPlace * 0.75 + chase * 0.2;
+    const bend = this.kGrab * 0.62 + this.kPlace * 0.75 + chase * 0.2 + hunch;
     for (const s of this.spine) { rotateWorld(s, this.q.setFromAxisAngle(this.side, bend / 3)); rotateWorld(s, this.q.setFromAxisAngle(UP, (this.yaw * 0.4) / 3)); }
     // Head: the rest of the turn, so the eyes stay on the potato.
     rotateWorld(this.head!, this.q.setFromAxisAngle(this.side, this.pitch * 0.8 - bend * 0.55)); rotateWorld(this.head!, this.q.setFromAxisAngle(UP, this.yaw * 0.6));
@@ -98,7 +105,14 @@ export class ChefIK {
       aimBone(l.up, l.low, knee, 1); aimBone(l.low, l.foot, this.c, 1);
     });
 
-    // Arms.
+    // Arms. In a chase the free hand claws the air ahead and the armed one is cocked over the shoulder, ready to swing.
+    this.t += dt; this.kChase = damp(this.kChase, chase > 0.3 && !g.grab && !g.place ? Math.min(1, chase * 1.3) : 0, 6, dt);
+    if (this.kChase > 0.02) this.arms.forEach((arm, i) => {
+      const L = this.armLength(arm), claw = Math.sin(this.t * 7) * 0.07; this.c.setFromMatrixPosition(arm.up.matrixWorld);
+      if (i === 0) this.c.addScaledVector(this.fwd, L * (0.9 + claw)).addScaledVector(this.side, -L * 0.2).addScaledVector(UP, L * (0.05 + claw));
+      else this.c.addScaledVector(this.fwd, L * 0.12).addScaledVector(this.side, -L * 0.62).addScaledVector(UP, L * (0.5 + claw * 0.6));
+      this.reach(arm, this.c, this.kChase * 0.92);
+    });
     if (g.grab) this.grabAt.copy(g.grab);
     if (this.kGrab > 0.02) this.arms.forEach((arm, i) => this.reach(arm, this.c.copy(this.grabAt).addScaledVector(this.side, i === 0 ? 0.3 : -0.3), this.kGrab));
     if (this.kPlace > 0.02) this.arms.forEach((arm, i) => this.reach(arm, this.c.setFromMatrixPosition(W).addScaledVector(this.fwd, 0.85).addScaledVector(this.side, i === 0 ? 0.22 : -0.22).setY(base + 0.25), this.kPlace));
